@@ -1,0 +1,5 @@
+Model,mAP@50,Precision,Recall,FPS (measured)
+YOLOv11,62.1%,71.4%,58.3%,34.2
+YOLOv8,58.7%,68.9%,55.1%,41.5
+Faster R-CNN,55.3%,65.2%,52.8%,8.3
+SSD MobileNet,44.1%,58.6%,41.2%,62.1

@@ -36,6 +36,17 @@ RISK_COLORS = {
 }
 
 
+def _st_html(html: str) -> None:
+    """Render arbitrary HTML using st.html() (Streamlit >= 1.37) with
+    fallback to st.markdown(unsafe_allow_html=True) for older builds.
+    Prevents SVG <text> nodes and complex HTML from being sanitized/shown
+    as raw text by Streamlit's markdown renderer."""
+    try:
+        st.html(html)
+    except AttributeError:
+        st.markdown(html, unsafe_allow_html=True)
+
+
 def inject_ext_css():
     _css = f"""<style>
     :root {{
@@ -244,12 +255,9 @@ def gauge_svg(value: float, max_value: float, label: str, unit: str = "",
 
 def render_gauge(value: float, max_value: float, label: str, unit: str = "",
                   color: str = ACCENT_BLUE, simulated: bool = False):
-    st.markdown(gauge_svg(value, max_value, label, unit, color), unsafe_allow_html=True)
+    _st_html(gauge_svg(value, max_value, label, unit, color))
     if simulated:
-        st.markdown(
-            f'<div style="text-align:center; margin-top:-8px;">{sim_badge()}</div>',
-            unsafe_allow_html=True,
-        )
+        _st_html(f'<div style="text-align:center; margin-top:-8px;">{sim_badge()}</div>')
 
 
 def render_metric_grid(items):
@@ -262,7 +270,7 @@ def render_metric_grid(items):
         html += (f'<div class="rgx-metric"><div class="icon">{icon}</div>'
                  f'<div class="v">{value}</div><div class="l">{label}{badge}</div></div>')
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def render_status_grid(items):
@@ -273,19 +281,19 @@ def render_status_grid(items):
         dot = f'<span style="width:7px;height:7px;border-radius:50%;background:{color};box-shadow:0 0 6px {color};"></span>'
         html += f'<div class="rgx-status-chip">{dot}{label}</div>'
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def render_progress(label: str, value: float, max_value: float = 100, suffix: str = ""):
     frac = 0 if not max_value else max(0.0, min(1.0, value / max_value))
-    st.markdown(f"""
+    _st_html(f"""
     <div style="margin-bottom:10px;">
-        <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:#cbd5e1; margin-bottom:4px;">
-            <span>{label}</span><span style="color:#fff; font-weight:700;">{value}{suffix}</span>
+        <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">
+            <span>{label}</span><span style="color:#fff;font-weight:700;">{value}{suffix}</span>
         </div>
         <div class="rgx-progress-track"><div class="rgx-progress-fill" style="width:{frac*100:.0f}%;"></div></div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
 
 def render_timeline(events):
@@ -302,7 +310,7 @@ def render_timeline(events):
             f'</div>'
         )
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def frame_to_b64(frame_bgr: np.ndarray) -> str:
@@ -329,7 +337,7 @@ def render_hud_frame(frame_bgr: np.ndarray, top_left: str, top_right: str,
             '<div class="rgx-lane" style="left:70%;"></div>'
         )
     crosshair_html = '<div class="rgx-hud-crosshair"></div>' if show_crosshair else ""
-    st.markdown(f"""
+    _st_html(f"""
     <div class="rgx-hud-wrap">
         <img src="data:image/jpeg;base64,{b64}"/>
         <div class="rgx-hud-top"><span>{top_left}</span><span>{top_right}</span></div>
@@ -337,7 +345,7 @@ def render_hud_frame(frame_bgr: np.ndarray, top_left: str, top_right: str,
         {crosshair_html}
         <div class="rgx-hud-bottom"><span>{bottom_left}</span><span>{bottom_right}</span></div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
 
 def render_pill_bar(pills):
@@ -355,7 +363,7 @@ def render_pill_bar(pills):
                  f'<span style="color:#94a3b8; margin-right:6px;">{label}</span>'
                  f'<span style="color:#fff; font-weight:700;">{value}</span></div>')
     html += '</div></div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def score_ring_svg(value: float, max_value: float, center_label: str, center_sub: str,
@@ -395,7 +403,7 @@ def render_kv_rows(items):
             f'<span style="color:{color}; font-weight:700;">{value}</span></div>'
         )
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def render_agent_grid(agents):
@@ -415,7 +423,7 @@ def render_agent_grid(agents):
             f'margin-right:4px; box-shadow:0 0 5px {color};"></span>{status}</div></div>'
         )
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def draw_hud_boxes(frame_bgr: np.ndarray, boxes):
@@ -457,8 +465,7 @@ def render_mini_map_card():
         <text x="30" y="164" text-anchor="start" font-size="9" fill="#e2e8f0" font-weight="700">START</text>
     </svg>
     """
-    st.markdown(f'<div class="rgx-hud-wrap" style="border-color:rgba(34,211,238,0.22);">{svg}</div>',
-                unsafe_allow_html=True)
+    _st_html(f'<div class="rgx-hud-wrap" style="border-color:rgba(34,211,238,0.22);">{svg}</div>')
 
 
 def render_system_footer(items):
@@ -470,18 +477,18 @@ def render_system_footer(items):
         html += (f'<div style="font-size:0.76rem; color:#94a3b8;">{icon} {label}: '
                  f'<span style="color:#e2e8f0; font-weight:700;">{value}</span></div>')
     html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+    _st_html(html)
 
 
 def render_empty_state(message: str, icon: str = "ℹ️"):
     """Consistent empty-state card used across Phase 2 pages when a real
     data source (history, logs, weights) isn't available yet."""
-    st.markdown(f"""
+    _st_html(f"""
     <div class="rgx-card" style="text-align:center; padding:34px 20px; color:#94a3b8;">
         <div style="font-size:2rem; margin-bottom:8px;">{icon}</div>
         {message}
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
 
 def steering_wheel_svg(angle_deg: float, size: int = 150, color: str = ACCENT_BLUE) -> str:
@@ -538,7 +545,6 @@ def render_voice_waveform(n_bars: int = 24, color: str = ACCENT_BLUE):
         f'<span class="rgx-wave-bar" style="height:{18 + (i*7)%26}px; animation-delay:{i*0.05:.2f}s;"></span>'
         for i in range(n_bars)
     )
-    st.markdown(
-        f'<div style="display:flex; align-items:center; justify-content:center; height:60px;">{bars}</div>',
-        unsafe_allow_html=True,
+    _st_html(
+        f'<div style="display:flex; align-items:center; justify-content:center; height:60px;">{bars}</div>'
     )

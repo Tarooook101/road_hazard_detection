@@ -26,6 +26,7 @@ import streamlit as st
 
 from dashboard import theme
 from dashboard import theme_ext as tx
+from dashboard.theme_ext import _st_html
 
 CLASS_NAME_MAP = {"D00": "Longitudinal Crack", "D10": "Transverse Crack",
                    "D20": "Alligator Crack", "D40": "Pothole"}

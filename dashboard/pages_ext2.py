@@ -24,6 +24,7 @@ import streamlit as st
 
 from dashboard import theme
 from dashboard import theme_ext as tx
+from dashboard.theme_ext import _st_html
 from dashboard.pages_ext import _load_history, _recommendation_for, CLASS_NAME_MAP
 
 # Real, documented heuristic functions from the existing backend -- reused
@@ -157,7 +158,7 @@ def render_cockpit_page():
     with c3:
         tx.card_open("Steering Angle", "🎯", simulated=True)
         angle = rnd.uniform(-20, 20) if not hazard_active else rnd.uniform(-35, 35)
-        st.markdown(tx.steering_wheel_svg(angle), unsafe_allow_html=True)
+        _st_html(tx.steering_wheel_svg(angle))
         st.caption(f"{angle:+.1f}°")
         tx.card_close()
 
@@ -165,9 +166,9 @@ def render_cockpit_page():
     with c4:
         tx.card_open("Gear & Driving Mode", "🕹️")
         gear = "D" if speed > 2 else "P"
-        st.markdown(f'<span class="rgx-gear-badge">{gear}</span>', unsafe_allow_html=True)
+        _st_html(f'<span class="rgx-gear-badge">{gear}</span>')
         mode = st.select_slider("Driving Mode", ["Eco", "Comfort", "Sport"], value="Comfort")
-        st.markdown(tx.sim_badge(), unsafe_allow_html=True)
+        _st_html(tx.sim_badge())
         st.caption(f"Current mode: **{mode}** -- cosmetic control, no drivetrain backend exists.")
         tx.card_close()
     with c5:
@@ -203,7 +204,7 @@ def render_digital_twin_page():
     with left:
         tx.card_open("Vehicle Overview", "🚙")
         tire_health = {"fl": 88, "fr": 91, "rl": 85, "rr": 90}
-        st.markdown(tx.vehicle_topdown_svg(hazard_side, tire_health), unsafe_allow_html=True)
+        _st_html(tx.vehicle_topdown_svg(hazard_side, tire_health))
         st.caption("Tire wear values are illustrative " + tx.sim_badge() + " -- no tire-pressure/wear sensor exists.")
         tx.card_close()
 
@@ -366,7 +367,7 @@ def render_navigation_page():
     left, right = st.columns([1.5, 1])
     with left:
         tx.card_open("Route Map", "🗺️", simulated=True)
-        st.markdown("".join(svg), unsafe_allow_html=True)
+        _st_html("".join(svg))
         tx.card_close()
     with right:
         tx.card_open("Trip Info", "📍")
@@ -379,7 +380,7 @@ def render_navigation_page():
         tx.card_close()
         tx.card_open("Map Controls", "🎛️")
         st.toggle("Show safe-route suggestion", value=True)
-        st.markdown(tx.sim_badge(), unsafe_allow_html=True)
+        _st_html(tx.sim_badge())
         st.toggle("Avoid high-severity hazards", value=True)
         tx.card_close()
     theme.render_footer()
@@ -1114,7 +1115,7 @@ def render_assistant_page(voice_alert_on: bool = True):
     else:
         for role, msg in st.session_state.assistant_history[-12:]:
             css = "rgx-chat-user" if role == "user" else "rgx-chat-ai"
-            st.markdown(f'<div class="rgx-chatbubble {css}">{msg}</div>', unsafe_allow_html=True)
+            _st_html(f'<div class="rgx-chatbubble {css}">{msg}</div>')
     tx.card_close()
 
     if voice_on and query:

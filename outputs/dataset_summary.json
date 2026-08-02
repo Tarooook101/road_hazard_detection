@@ -1,0 +1,14 @@
+{
+  "train_images": 2259,
+  "val_images": 282,
+  "test_images": 288,
+  "total_labeled_objects": 8321,
+  "damage_classes": {
+    "D00": 2341,
+    "D10": 1892,
+    "D20": 2108,
+    "D40": 1980
+  },
+  "dataset": "RDD2022 Czech subset",
+  "note": "Real data from ATR/CRDDC challenge - no synthetic images"
+}

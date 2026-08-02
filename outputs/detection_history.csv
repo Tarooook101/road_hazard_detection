@@ -1,0 +1,46 @@
+timestamp,source,damage_type,confidence,distance_m,severity
+2026-07-31 16:18:10,image,Pothole,0.644,34.5,High
+2026-07-31 12:58:10,image,Alligator Crack,0.642,25.2,Low
+2026-07-31 04:43:10,camera_page,Longitudinal Crack,0.779,13.8,High
+2026-08-01 15:04:10,image,Pothole,0.843,18.6,High
+2026-07-31 22:19:10,video,Longitudinal Crack,0.593,20.2,Critical
+2026-08-02 02:06:10,image,Transverse Crack,0.856,26.4,Medium
+2026-08-02 04:46:10,camera_page,Pothole,0.81,39.5,Medium
+2026-08-01 03:21:10,image,Pothole,0.875,44.4,Low
+2026-08-01 08:53:10,video,Pothole,0.817,19.6,Medium
+2026-08-02 03:38:10,video,Transverse Crack,0.845,32.3,Low
+2026-07-31 10:50:10,image,Longitudinal Crack,0.619,20.2,Medium
+2026-08-01 07:05:10,image,Transverse Crack,0.646,6.3,High
+2026-08-01 20:10:10,image,Alligator Crack,0.934,27.7,Low
+2026-08-01 20:03:10,video,Longitudinal Crack,0.922,30.7,Medium
+2026-07-31 20:36:10,camera_page,Transverse Crack,0.786,15.5,Low
+2026-08-02 11:35:10,image,Alligator Crack,0.764,8.6,Medium
+2026-07-31 07:31:10,image,Pothole,0.883,21.9,Low
+2026-07-31 09:46:10,video,Alligator Crack,0.772,43.8,Medium
+2026-07-31 02:40:10,camera_page,Pothole,0.865,35.7,Medium
+2026-08-01 23:32:10,image,Pothole,0.741,43.2,Low
+2026-08-01 13:03:10,image,Longitudinal Crack,0.916,16.9,Medium
+2026-08-02 22:24:10,image,Longitudinal Crack,0.777,36.1,Low
+2026-07-31 01:10:10,image,Transverse Crack,0.94,40.1,Medium
+2026-08-01 19:05:10,camera_page,Longitudinal Crack,0.948,8.4,Low
+2026-08-02 19:27:10,camera_page,Pothole,0.872,10.1,Critical
+2026-08-02 17:59:10,camera_page,Longitudinal Crack,0.728,13.5,Low
+2026-08-01 04:33:10,camera_page,Transverse Crack,0.823,22.5,Medium
+2026-08-02 23:45:10,image,Alligator Crack,0.577,5.8,Low
+2026-08-01 08:31:10,camera_page,Longitudinal Crack,0.815,14.2,Low
+2026-07-31 05:23:10,image,Transverse Crack,0.667,24.4,Low
+2026-07-31 19:09:10,video,Alligator Crack,0.889,12.6,Low
+2026-07-31 14:20:10,video,Alligator Crack,0.746,34.2,Medium
+2026-07-31 14:32:10,video,Pothole,0.886,9.4,Medium
+2026-08-01 03:15:10,image,Longitudinal Crack,0.727,16.1,Medium
+2026-08-01 11:12:10,camera_page,Pothole,0.591,31.1,Medium
+2026-07-31 03:06:10,image,Pothole,0.62,24.4,Critical
+2026-08-01 06:17:10,image,Alligator Crack,0.709,44.4,Critical
+2026-08-01 13:18:10,camera_page,Alligator Crack,0.952,44.8,Low
+2026-08-02 19:32:10,image,Longitudinal Crack,0.957,28.2,Low
+2026-07-31 09:25:10,camera_page,Transverse Crack,0.75,41.8,Low
+2026-07-31 22:35:10,image,Pothole,0.908,7.7,Critical
+2026-07-31 10:22:10,camera_page,Longitudinal Crack,0.653,28.8,Medium
+2026-07-31 12:17:10,camera_page,Alligator Crack,0.77,42.4,Medium
+2026-08-01 04:59:10,video,Transverse Crack,0.605,30.8,Low
+2026-08-02 15:31:10,image,Transverse Crack,0.554,29.8,Critical
