@@ -30,10 +30,23 @@ def _logo_base64() -> str:
         return base64.b64encode(f.read()).decode()
 
 
+def _inject_html(html: str) -> None:
+    """Inject raw HTML (style/link tags) using st.html() when available
+    (Streamlit >= 1.37), otherwise fall back to st.markdown().
+    This prevents CSS from being rendered as visible plain text."""
+    try:
+        st.html(html)
+    except AttributeError:
+        st.markdown(html, unsafe_allow_html=True)
+
+
 def inject_theme_css():
-    st.markdown("""
-    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;600;700;800;900&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
+    # Google Fonts link injected separately
+    _inject_html(
+        '<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;600;700;800;900'
+        '&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">'
+    )
+    _inject_html("""<style>
     :root {
         --rg-red: #ef4444;
         --rg-red-dark: #b91c1c;
@@ -257,10 +270,9 @@ def inject_theme_css():
     ::-webkit-scrollbar-thumb { background: rgba(34,211,238,0.25); border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(34,211,238,0.45); }
 
-    /* ── Typography ── */
+    /* Typography */
     h1,h2,h3,h4,h5,h6 { font-family: var(--rg-font-head) !important; }
-    </style>
-    """, unsafe_allow_html=True)
+    </style>""")
 
 
 def render_header(page_title: str, page_icon: str, page_subtitle: str = ""):

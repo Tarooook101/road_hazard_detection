@@ -502,33 +502,36 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
     )
 
     # ── Perspective lane markings ────────────────────────────────────────
+    def _lerp_cx(t_val):
+        """Center-x of road at depth fraction t_val (0=horizon, 1=near)."""
+        lx = road_left_near  + (road_left_far  - road_left_near)  * (1 - t_val)
+        rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
+        return (lx + rx) / 2
+
+    def _lerp_y(t_val):
+        return vy + (h_svg - vy) * t_val
+
+    def _half_width(t_val):
+        lx = road_left_near  + (road_left_far  - road_left_near)  * (1 - t_val)
+        rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
+        return (rx - lx) * 0.04
+
     n_marks = 9
     for mi in range(n_marks):
-        t_near = (mi + 0.5) / n_marks     # 0 = horizon, 1 = camera
+        t_near = (mi + 0.5) / n_marks
         t_far  = (mi + 1.0) / n_marks
-        # lerp between far and near edge
-        def _lx(t_val):
-            lx = road_left_near + (road_left_far - road_left_near) * (1 - t_val)
-            rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
-            return (lx + rx) / 2
-        def _y(t_val):
-            return vy + (h_svg - vy) * t_val
-        def _hw(t_val):
-            lx = road_left_near + (road_left_far - road_left_near) * (1 - t_val)
-            rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
-            return (rx - lx) * 0.04
-
         if mi % 2 == 0:
-            mx   = _lx(t_near)
-            my1  = _y(t_near)
-            my2  = _y(t_far)
-            hw   = _hw((t_near + t_far) / 2)
+            mx      = _lerp_cx(t_near)
+            my1     = _lerp_y(t_near)
+            my2     = _lerp_y(t_far)
+            hw      = _half_width((t_near + t_far) / 2)
             opacity = 0.12 + 0.22 * t_near
             svg.append(
                 f'<polygon points="{mx-hw:.1f},{my1:.1f} {mx+hw:.1f},{my1:.1f} '
                 f'{mx+hw*0.6:.1f},{my2:.1f} {mx-hw*0.6:.1f},{my2:.1f}" '
                 f'fill="rgba(255,255,255,{opacity:.2f})"/>'
             )
+
 
     # ── Hazard markers in perspective ───────────────────────────────────
     step = 1.0 / max(n_hazards, 1)

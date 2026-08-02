@@ -37,8 +37,7 @@ RISK_COLORS = {
 
 
 def inject_ext_css():
-    st.markdown(f"""
-    <style>
+    _css = f"""<style>
     :root {{
         --rgx-blue: {ACCENT_BLUE};
         --rgx-blue-deep: {ACCENT_BLUE_DEEP};
@@ -182,8 +181,11 @@ def inject_ext_css():
         box-shadow: 0 0 18px rgba(34,211,238,0.3);
         margin: 6px 0 10px 0;
     }}
-    </style>
-    """, unsafe_allow_html=True)
+    </style>"""
+    try:
+        st.html(_css)
+    except AttributeError:
+        st.markdown(_css, unsafe_allow_html=True)
 
 
 def sim_badge() -> str:
