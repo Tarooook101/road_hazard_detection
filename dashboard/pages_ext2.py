@@ -863,13 +863,12 @@ def render_simulation_page():
         color = (tx.ACCENT_GREEN if score >= 75
                  else tx.ACCENT_AMBER if score >= 50
                  else tx.ACCENT_RED)
-        st.markdown(
+        _st_html(
             tx.score_ring_svg(score, 100, "Safety Score",
                                "Excellent" if score >= 80 else
                                "Good" if score >= 65 else
                                "Fair" if score >= 50 else "Needs Improvement",
                                color=color, size=170),
-            unsafe_allow_html=True,
         )
         tx.card_close()
 
@@ -907,10 +906,7 @@ def render_simulation_page():
             f'</div>'
         )
     if timeline_html:
-        st.markdown(
-            f'<div style="max-height:300px; overflow-y:auto;">{timeline_html}</div>',
-            unsafe_allow_html=True,
-        )
+        _st_html(f'<div style="max-height:300px; overflow-y:auto;">{timeline_html}</div>')
     else:
         tx.render_empty_state("No hazard events recorded.", "✅")
     tx.card_close()

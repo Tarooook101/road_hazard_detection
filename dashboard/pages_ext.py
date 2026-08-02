@@ -519,12 +519,12 @@ def render_models_page():
             status_color = tx.ACCENT_GREEN if ready else "#6b7280"
             status_label = "READY" if ready else "NOT TRAINED"
             tx.card_open()
-            st.markdown(f"""
+            _st_html(f"""
             <div class="rgx-model-card" style="border:none; background:none; padding:0; margin:0;">
                 <span class="name">{name}</span>
                 <span class="rgx-model-status" style="background:{status_color}; color:#0a1428;">{status_label}</span>
             </div>
-            """, unsafe_allow_html=True)
+            """)
             tx.render_metric_grid([
                 ("mAP@50", str(row["mAP@50"]), "mAP@50"),
                 ("🎯", str(row["Precision"]), "Precision"),

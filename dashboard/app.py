@@ -28,6 +28,7 @@ from dashboard import theme
 from dashboard import theme_ext
 from dashboard import pages_ext
 from dashboard import pages_ext2
+from dashboard.theme_ext import _st_html
 
 # ── Startup: ensure outputs directory exists ────────────────────────────────
 os.makedirs("outputs", exist_ok=True)
@@ -315,7 +316,7 @@ elif page == "Upload Image":
                             f'</div>'
                         )
                     log_html += '</div>'
-                    st.markdown(log_html, unsafe_allow_html=True)
+                    _st_html(log_html)
 
                 log_history("image", alerts)
                 theme.play_alert_tone()
@@ -463,13 +464,12 @@ elif page == "About Project":
     theme.render_header("About Project", "ℹ️", "")
     logo_b64 = theme._logo_base64()
     if logo_b64:
-        st.markdown(
+        _st_html(
             f'<div style="text-align:center; margin-bottom:14px;">'
             f'<img src="data:image/png;base64,{logo_b64}" style="max-width:260px; '
-            f'filter: drop-shadow(0 0 16px rgba(239,68,68,0.3));"/></div>',
-            unsafe_allow_html=True,
+            f'filter: drop-shadow(0 0 16px rgba(239,68,68,0.3));"/></div>'
         )
-    st.markdown(f"""
+    _st_html(f"""
     <div class="rg-glass-card">
 
     ### {theme.BRAND_NAME}
@@ -483,5 +483,5 @@ elif page == "About Project":
     - **Data integrity:** No synthetic images, no fabricated labels, no fabricated metrics.
 
     </div>
-    """, unsafe_allow_html=True)
+    """)
     theme.render_footer()
