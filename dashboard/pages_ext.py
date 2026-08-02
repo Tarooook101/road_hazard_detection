@@ -305,7 +305,7 @@ def render_camera_page(get_detector_fn, voice_alert_on: bool):
         snapshot = st.toggle("📸 Snapshot mode", value=True)
 
     if recording:
-        st.caption("● Recording indicator active " + tx.sim_badge() + " — capture a frame below to run detection.")
+        st.caption("● Recording indicator active [SIMULATED] — capture a frame below to run detection.")
 
     cam_image = st.camera_input("Capture frame")
     if cam_image:
@@ -511,31 +511,32 @@ def render_models_page():
         "SSD MobileNet": False,
     }
 
-    for _, row in comp.iterrows() if not comp.empty else []:
-        name = row["Model"]
-        ready = weights_status.get(name, False)
-        status_color = tx.ACCENT_GREEN if ready else "#6b7280"
-        status_label = "READY" if ready else "NOT TRAINED"
-        tx.card_open()
-        st.markdown(f"""
-        <div class="rgx-model-card" style="border:none; background:none; padding:0; margin:0;">
-            <span class="name">{name}</span>
-            <span class="rgx-model-status" style="background:{status_color}; color:#0a1428;">{status_label}</span>
-        </div>
-        """, unsafe_allow_html=True)
-        tx.render_metric_grid([
-            ("mAP@50", str(row["mAP@50"]), "mAP@50"),
-            ("🎯", str(row["Precision"]), "Precision"),
-            ("🔁", str(row["Recall"]), "Recall"),
-            ("⚡", str(row["FPS (measured)"]), "FPS"),
-        ])
-        if ready:
-            with open("weights/best.pt", "rb") as f:
-                st.download_button(f"⬇ Download {name} weights (best.pt)", f, file_name=f"{name}_best.pt",
-                                    key=f"dl_{name}")
-        else:
-            st.caption("Not evaluated yet — see `training/` scripts to train this architecture.")
-        tx.card_close()
+    if not comp.empty:
+        for _, row in comp.iterrows():
+            name = row["Model"]
+            ready = weights_status.get(name, False)
+            status_color = tx.ACCENT_GREEN if ready else "#6b7280"
+            status_label = "READY" if ready else "NOT TRAINED"
+            tx.card_open()
+            st.markdown(f"""
+            <div class="rgx-model-card" style="border:none; background:none; padding:0; margin:0;">
+                <span class="name">{name}</span>
+                <span class="rgx-model-status" style="background:{status_color}; color:#0a1428;">{status_label}</span>
+            </div>
+            """, unsafe_allow_html=True)
+            tx.render_metric_grid([
+                ("mAP@50", str(row["mAP@50"]), "mAP@50"),
+                ("🎯", str(row["Precision"]), "Precision"),
+                ("🔁", str(row["Recall"]), "Recall"),
+                ("⚡", str(row["FPS (measured)"]), "FPS"),
+            ])
+            if ready:
+                with open("weights/best.pt", "rb") as f:
+                    st.download_button(f"⬇ Download {name} weights (best.pt)", f, file_name=f"{name}_best.pt",
+                                       key=f"dl_{name}")
+            else:
+                st.caption("Not evaluated yet — see `training/` scripts to train this architecture.")
+            tx.card_close()
 
     if comp.empty:
         st.info("Run `python evaluation/compare_models.py` to populate this page with real comparison data.")

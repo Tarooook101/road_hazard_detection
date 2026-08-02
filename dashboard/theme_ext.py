@@ -171,6 +171,17 @@ def inject_ext_css():
         animation: rgx-wave 1s ease-in-out infinite;
     }}
     @keyframes rgx-wave {{ 0%,100% {{ transform: scaleY(0.3); }} 50% {{ transform: scaleY(1); }} }}
+
+    .rgx-gear-badge {{
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 52px; height: 52px; border-radius: 50%;
+        background: linear-gradient(135deg, rgba(34,211,238,0.15), rgba(59,130,246,0.2));
+        border: 2px solid rgba(34,211,238,0.5);
+        font-size: 1.5rem; font-weight: 900; color: #fff;
+        font-family: 'Exo 2', sans-serif;
+        box-shadow: 0 0 18px rgba(34,211,238,0.3);
+        margin: 6px 0 10px 0;
+    }}
     </style>
     """, unsafe_allow_html=True)
 

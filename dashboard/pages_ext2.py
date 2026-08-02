@@ -11,6 +11,7 @@ functions (utils.severity, perception.prediction) to power the "AI
 Decisions" explainability page with genuine, non-fabricated logic.
 """
 import glob
+import math
 import os
 import random
 import shutil
@@ -165,7 +166,8 @@ def render_cockpit_page():
         tx.card_open("Gear & Driving Mode", "🕹️")
         gear = "D" if speed > 2 else "P"
         st.markdown(f'<span class="rgx-gear-badge">{gear}</span>', unsafe_allow_html=True)
-        mode = st.select_slider("Driving Mode " + tx.sim_badge(), ["Eco", "Comfort", "Sport"], value="Comfort")
+        mode = st.select_slider("Driving Mode", ["Eco", "Comfort", "Sport"], value="Comfort")
+        st.markdown(tx.sim_badge(), unsafe_allow_html=True)
         st.caption(f"Current mode: **{mode}** -- cosmetic control, no drivetrain backend exists.")
         tx.card_close()
     with c5:
@@ -376,7 +378,8 @@ def render_navigation_page():
         ])
         tx.card_close()
         tx.card_open("Map Controls", "🎛️")
-        st.toggle("Show safe-route suggestion " + tx.sim_badge(), value=True)
+        st.toggle("Show safe-route suggestion", value=True)
+        st.markdown(tx.sim_badge(), unsafe_allow_html=True)
         st.toggle("Avoid high-severity hazards", value=True)
         tx.card_close()
     theme.render_footer()
@@ -423,64 +426,215 @@ _WEATHER_MODIFIERS = {
 
 def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
                          trajectory: list, width: int = 500) -> str:
-    """Animated SVG top-down scene: road strip, vehicle path, hazard markers."""
+    """3D-perspective road scene rendered in SVG.
+
+    Uses a proper vanishing-point projection so the road narrows toward the
+    horizon -- gives a genuine first-person driving feel instead of a flat
+    top-down strip. Hazard markers scale with depth; weather overlays are
+    layered on top.
+    """
     art = _SCENARIO_ART[scenario]
-    h_svg = 220
+    h_svg = 280
     hc = art["hazard_color"]
-    road_y, road_h = h_svg // 2 - 28, 56
+    cx = width / 2          # horizontal center (vanishing point x)
+    vy = int(h_svg * 0.38)  # vanishing point y (horizon line)
+    road_left_near  = int(width * 0.12)
+    road_right_near = int(width * 0.88)
+    road_left_far   = int(cx - 18)
+    road_right_far  = int(cx + 18)
 
-    # Road surface
-    svg = [f'<svg viewBox="0 0 {width} {h_svg}" width="100%" style="border-radius:14px; display:block;">']
-    svg.append(f'<rect width="{width}" height="{h_svg}" fill="{art["svg_bg"]}"/>')
-    svg.append(f'<rect x="0" y="{road_y}" width="{width}" height="{road_h}" fill="{art["road_color"]}" rx="4"/>')
-
-    # Dashed center line
-    for xi in range(0, width, 36):
-        svg.append(f'<rect x="{xi}" y="{road_y + road_h//2 - 2}" width="22" height="4" '
-                   f'fill="rgba(255,255,255,0.18)" rx="2"/>')
-
-    # Hazard markers evenly distributed along route
-    step = width / max(n_hazards, 1)
     rng = random.Random(hash(scenario + weather) & 0xffff)
+
+    svg = [
+        f'<svg viewBox="0 0 {width} {h_svg}" width="100%" '
+        f'style="border-radius:16px; display:block; '
+        f'box-shadow:0 0 40px rgba(34,211,238,0.12);">'
+    ]
+
+    # ── Sky / background ────────────────────────────────────────────────
+    sky_top = art["svg_bg"]
+    sky_bot = art["road_color"]
+    svg.append(
+        f'<defs>'
+        f'<linearGradient id="sky_{scenario[:4]}" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0%" stop-color="{sky_top}"/>'
+        f'<stop offset="100%" stop-color="{sky_bot}" stop-opacity="0.6"/>'
+        f'</linearGradient>'
+        f'<radialGradient id="veh_glow" cx="50%" cy="100%" r="35%">'
+        f'<stop offset="0%" stop-color="#22d3ee" stop-opacity="0.35"/>'
+        f'<stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>'
+        f'</radialGradient>'
+        f'<filter id="haz_blur"><feGaussianBlur stdDeviation="2.5"/></filter>'
+        f'</defs>'
+    )
+    svg.append(f'<rect width="{width}" height="{h_svg}" fill="url(#sky_{scenario[:4]})"/>')
+
+    # Horizon glow
+    svg.append(
+        f'<ellipse cx="{cx}" cy="{vy}" rx="{width*0.45:.0f}" ry="14" '
+        f'fill="{hc}" opacity="0.07"/>'
+    )
+
+    # ── Road surface (perspective quad) ─────────────────────────────────
+    svg.append(
+        f'<polygon points="{road_left_near},{h_svg} {road_right_near},{h_svg} '
+        f'{road_right_far},{vy} {road_left_far},{vy}" '
+        f'fill="{art["road_color"]}" opacity="0.95"/>'
+    )
+    # Road edges glow
+    svg.append(
+        f'<line x1="{road_left_near}" y1="{h_svg}" x2="{road_left_far}" y2="{vy}" '
+        f'stroke="{hc}" stroke-width="1.5" opacity="0.3"/>'
+    )
+    svg.append(
+        f'<line x1="{road_right_near}" y1="{h_svg}" x2="{road_right_far}" y2="{vy}" '
+        f'stroke="{hc}" stroke-width="1.5" opacity="0.3"/>'
+    )
+
+    # Verges (grass / shoulder)
+    svg.append(
+        f'<polygon points="0,{h_svg} {road_left_near},{h_svg} {road_left_far},{vy} 0,{vy}" '
+        f'fill="{sky_top}" opacity="0.55"/>'
+    )
+    svg.append(
+        f'<polygon points="{width},{h_svg} {road_right_near},{h_svg} {road_right_far},{vy} {width},{vy}" '
+        f'fill="{sky_top}" opacity="0.55"/>'
+    )
+
+    # ── Perspective lane markings ────────────────────────────────────────
+    n_marks = 9
+    for mi in range(n_marks):
+        t_near = (mi + 0.5) / n_marks     # 0 = horizon, 1 = camera
+        t_far  = (mi + 1.0) / n_marks
+        # lerp between far and near edge
+        def _lx(t_val):
+            lx = road_left_near + (road_left_far - road_left_near) * (1 - t_val)
+            rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
+            return (lx + rx) / 2
+        def _y(t_val):
+            return vy + (h_svg - vy) * t_val
+        def _hw(t_val):
+            lx = road_left_near + (road_left_far - road_left_near) * (1 - t_val)
+            rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
+            return (rx - lx) * 0.04
+
+        if mi % 2 == 0:
+            mx   = _lx(t_near)
+            my1  = _y(t_near)
+            my2  = _y(t_far)
+            hw   = _hw((t_near + t_far) / 2)
+            opacity = 0.12 + 0.22 * t_near
+            svg.append(
+                f'<polygon points="{mx-hw:.1f},{my1:.1f} {mx+hw:.1f},{my1:.1f} '
+                f'{mx+hw*0.6:.1f},{my2:.1f} {mx-hw*0.6:.1f},{my2:.1f}" '
+                f'fill="rgba(255,255,255,{opacity:.2f})"/>'
+            )
+
+    # ── Hazard markers in perspective ───────────────────────────────────
+    step = 1.0 / max(n_hazards, 1)
     for i in range(n_hazards):
-        hx = int(step * i + step * 0.5)
-        hy = road_y + rng.randint(8, road_h - 10)
-        r = rng.randint(5, 11)
-        svg.append(f'<circle cx="{hx}" cy="{hy}" r="{r}" fill="{hc}" opacity="0.85">'
-                   f'<animate attributeName="r" values="{r};{r+4};{r}" dur="1.8s" repeatCount="indefinite"/>'
-                   f'</circle>')
+        t = 0.15 + step * i * 0.72          # depth fraction (0=horizon,1=camera)
+        depth_t = step * i + step * 0.5
+        depth_t = min(depth_t, 0.95)
+        # road x range at this depth
+        lx_d = road_left_near  + (road_left_far  - road_left_near)  * (1 - depth_t)
+        rx_d = road_right_near + (road_right_far - road_right_near) * (1 - depth_t)
+        y_d  = vy + (h_svg - vy) * depth_t
+        hx   = lx_d + rng.random() * (rx_d - lx_d)
+        r    = max(3, int(10 * depth_t))     # bigger = closer
+        opac = 0.5 + 0.5 * depth_t
+        svg.append(
+            f'<circle cx="{hx:.0f}" cy="{y_d:.0f}" r="{r}" fill="{hc}" opacity="{opac:.2f}">'
+            f'<animate attributeName="r" values="{r};{r+3};{r}" dur="1.8s" repeatCount="indefinite"/>'
+            f'<animate attributeName="opacity" values="{opac:.2f};{min(1,opac+0.3):.2f};{opac:.2f}" '
+            f'dur="1.8s" repeatCount="indefinite"/>'
+            f'</circle>'
+        )
+        # glow halo
+        svg.append(
+            f'<circle cx="{hx:.0f}" cy="{y_d:.0f}" r="{r*2.5:.0f}" fill="{hc}" '
+            f'opacity="{opac*0.18:.2f}" filter="url(#haz_blur)"/>'
+        )
 
-    # Vehicle trajectory path
-    if len(trajectory) >= 2:
-        pts = " ".join(f"{'M' if i == 0 else 'L'}{x},{y}" for i, (x, y) in enumerate(trajectory))
-        svg.append(f'<path d="{pts}" fill="none" stroke="#22d3ee" stroke-width="3" '
-                   f'stroke-dasharray="6 4" opacity="0.7" '
-                   f'style="filter:drop-shadow(0 0 5px #22d3ee);"/>')
-        # Vehicle marker at last point
-        vx, vy = trajectory[-1]
-        svg.append(f'<rect x="{vx-10}" y="{vy-6}" width="20" height="12" rx="4" '
-                   f'fill="#22d3ee" style="filter:drop-shadow(0 0 8px #22d3ee);"/>')
+    # ── Vehicle glow at bottom (ego-car position) ────────────────────────
+    svg.append(f'<ellipse cx="{cx}" cy="{h_svg}" rx="55" ry="22" fill="url(#veh_glow)"/>')
+    # Vehicle silhouette
+    svg.append(
+        f'<rect x="{cx-16}" y="{h_svg-34}" width="32" height="22" rx="6" '
+        f'fill="#22d3ee" opacity="0.92" style="filter:drop-shadow(0 0 10px #22d3ee);"/>'
+    )
+    # Headlights
+    svg.append(f'<circle cx="{cx-10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
+    svg.append(f'<circle cx="{cx+10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
+    # Headlight beams
+    svg.append(
+        f'<polygon points="{cx-10},{h_svg-35} {cx-40},{vy+40} {cx-25},{vy+40}" '
+        f'fill="rgba(255,255,220,0.06)"/>'
+    )
+    svg.append(
+        f'<polygon points="{cx+10},{h_svg-35} {cx+40},{vy+40} {cx+25},{vy+40}" '
+        f'fill="rgba(255,255,220,0.06)"/>'
+    )
 
-    # Weather overlay
+    # ── Weather overlays ─────────────────────────────────────────────────
     if weather == "Rain":
-        for _ in range(18):
+        for _ in range(28):
             rx2 = rng.randint(0, width)
             ry2 = rng.randint(0, h_svg)
-            svg.append(f'<line x1="{rx2}" y1="{ry2}" x2="{rx2+4}" y2="{ry2+14}" '
-                       f'stroke="rgba(147,210,253,0.35)" stroke-width="1.5"/>')
+            svg.append(
+                f'<line x1="{rx2}" y1="{ry2}" x2="{rx2+3}" y2="{ry2+16}" '
+                f'stroke="rgba(147,210,253,0.4)" stroke-width="1"/>'
+            )
     elif weather == "Fog":
-        svg.append(f'<rect width="{width}" height="{h_svg}" fill="rgba(200,220,255,0.12)"/>')
+        svg.append(
+            f'<rect width="{width}" height="{h_svg}" fill="rgba(200,220,255,0.18)"/>'
+        )
+        # Extra fog near horizon
+        svg.append(
+            f'<rect width="{width}" y="{vy-20}" height="50" '
+            f'fill="rgba(200,220,255,0.22)"/>'
+        )
     elif weather == "Night":
-        svg.append(f'<rect width="{width}" height="{h_svg}" fill="rgba(0,0,30,0.45)"/>')
+        svg.append(
+            f'<rect width="{width}" height="{h_svg}" fill="rgba(0,0,30,0.55)"/>'
+        )
+        # Moon
+        svg.append(f'<circle cx="{int(width*0.82)}" cy="{int(vy*0.4)}" r="10" fill="#fff" opacity="0.75"/>')
+        # Stars
+        for _ in range(16):
+            sx = rng.randint(0, width)
+            sy = rng.randint(0, vy - 10)
+            svg.append(f'<circle cx="{sx}" cy="{sy}" r="1" fill="#fff" opacity="0.5"/>')
 
-    # Labels
-    svg.append(f'<text x="12" y="20" font-size="11" fill="#7dd3fc" font-weight="700">'
-               f'{art["icon"]} {scenario}</text>')
+    # ── Horizon line ─────────────────────────────────────────────────────
+    svg.append(
+        f'<line x1="0" y1="{vy}" x2="{width}" y2="{vy}" '
+        f'stroke="rgba(34,211,238,0.2)" stroke-width="1"/>'
+    )
+
+    # ── HUD labels ───────────────────────────────────────────────────────
     wmod = _WEATHER_MODIFIERS[weather]
-    svg.append(f'<text x="{width-10}" y="20" font-size="11" fill="#94a3b8" '
-               f'text-anchor="end">{wmod["icon"]} {weather}</text>')
+    svg.append(
+        f'<text x="12" y="22" font-size="12" fill="#7dd3fc" font-weight="700" '
+        f'font-family="monospace">{art["icon"]} {scenario}</text>'
+    )
+    svg.append(
+        f'<text x="{width-12}" y="22" font-size="11" fill="#94a3b8" '
+        f'text-anchor="end" font-family="monospace">{wmod["icon"]} {weather}</text>'
+    )
+    svg.append(
+        f'<text x="12" y="{h_svg-10}" font-size="10" fill="#22d3ee" '
+        f'font-family="monospace" opacity="0.7">▲ EGO VEHICLE</text>'
+    )
+    svg.append(
+        f'<text x="{cx}" y="{vy-6}" font-size="9" fill="{hc}" '
+        f'text-anchor="middle" font-family="monospace" opacity="0.8">'
+        f'━━━ {n_hazards} HAZARD{"S" if n_hazards != 1 else ""} AHEAD ━━━</text>'
+    )
+
     svg.append('</svg>')
     return "".join(svg)
+
 
 
 def _build_sim_trajectory(throttle: int, brake: int, steer: int,
@@ -489,17 +643,13 @@ def _build_sim_trajectory(throttle: int, brake: int, steer: int,
     base_y = 110  # center of road strip in SVG
     x_step = svg_width / n_steps
     pts = []
-    y = base_y
     steer_frac = steer / 100.0           # -1..1
     brake_frac = brake / 100.0
-    speed_frac = max(0.05, (throttle / 100.0) * (1 - brake_frac * 0.6))
+    speed_frac = max(0.05, (throttle / 100.0) * (1 - brake_frac * 0.6))  # noqa: F841
     for i in range(n_steps):
         x = int(x_step * i + x_step / 2)
         sway = int(steer_frac * 22 * math.sin(i * 0.6))  # sinusoidal lane wander
-        y = int(base_y + sway)
-        y = max(85, min(135, y))
-        if rng_traj := random.Random(i * 7 + int(brake * 3)):
-            pass
+        y = max(85, min(135, base_y + sway))
         pts.append((x, y))
     return pts
 
@@ -590,9 +740,6 @@ def _compute_smart_score(scenario: str, weather: str, n_hazards: int,
         "grip": round(wmod["grip"] * 100),
         "visibility": round(wmod["visibility"] * 100),
     }
-
-
-import math  # needed for trajectory sine
 
 
 def render_simulation_page():
