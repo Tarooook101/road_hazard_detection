@@ -1,0 +1,33 @@
+# Render Blueprint — RoadGuardian AI
+# Deploy both API and Dashboard as separate Render Web Services.
+# See: https://render.com/docs/blueprint-spec
+
+services:
+  # ── FastAPI Backend ───────────────────────────────────────────────────────
+  - type: web
+    name: roadguardian-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: RHD_WEIGHTS
+        value: weights/best.pt
+      - key: PORT
+        value: 10000
+    healthCheckPath: /health
+    autoDeploy: true
+
+  # ── Streamlit Dashboard ───────────────────────────────────────────────────
+  - type: web
+    name: roadguardian-dashboard
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    startCommand: >
+      streamlit run dashboard/app.py
+      --server.port $PORT
+      --server.address 0.0.0.0
+      --server.headless true
+    envVars:
+      - key: PORT
+        value: 10000
+    autoDeploy: true

@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+venv/
+venv311/
+.venv/
+env/
+ENV/
+
+# ML model weights (large files — mount as volumes in Docker)
+weights/*.pt
+weights/*.pth
+weights/*.bin
+*.h5
+
+# Datasets (large — not needed in Docker image)
+datasets/
+
+# Generated plots / EDA outputs (reproducible, not needed in image)
+plots/
+outputs/eda/
+
+# Jupyter
+notebooks/
+*.ipynb
+.ipynb_checkpoints/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Temp
+tmp/
+temp/

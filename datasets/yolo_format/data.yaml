@@ -1,0 +1,6 @@
+# Auto-generated from real RDD2022 Czech data (preprocessing/03_convert_and_split.py)
+path: /home/claude/road_hazard_detection/datasets/yolo_format
+train: images/train
+val: images/val
+nc: 4
+names: ['D00', 'D10', 'D20', 'D40']

@@ -1,0 +1,31 @@
+# Core
+numpy>=1.24
+pandas>=2.0
+opencv-python-headless>=4.8   # headless: no GUI libs, safe in Docker/Render
+Pillow>=10.0
+matplotlib>=3.7
+scipy>=1.11              # connected-component labeling (perception/subsidence_detector.py)
+
+# Deep learning / detection models
+torch>=2.1
+torchvision>=0.16
+ultralytics>=8.3         # YOLOv8 and YOLOv11
+timm>=0.9                # MiDaS depth-estimation backbone (perception/depth_estimator.py)
+
+# Backend
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+
+# Dashboard
+streamlit>=1.32
+
+# Utilities
+fpdf2>=2.7               # PDF report export
+scikit-learn>=1.3        # metrics helpers
+tqdm>=4.66
+h5py>=3.10               # road_safety_classifier.h5 export (classifier/h5_io.py)
+psutil>=5.9              # real CPU/RAM readout on the System Monitoring dashboard page
+
+# Dev / testing
+pytest>=8.0
