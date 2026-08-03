@@ -1188,6 +1188,7 @@ def render_assistant_page(voice_alert_on: bool = True):
     else:
         for role, msg in st.session_state.assistant_history[-10:]:
             css = "rgx-chat-user" if role == "user" else "rgx-chat-ai"
-            _st_html(f'<div class="rgx-chatbubble {css}">{html.escape(msg).replace("\n", "<br>")}</div>')
+            clean_msg = html.escape(msg).replace("\n", "<br>")
+            _st_html(f'<div class="rgx-chatbubble {css}">{clean_msg}</div>')
     tx.card_close()
     theme.render_footer()
