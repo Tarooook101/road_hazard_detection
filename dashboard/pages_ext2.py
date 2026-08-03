@@ -1,39 +1,45 @@
 """
-Phase 2 pages for the RoadGuardian AI premium ADAS dashboard: AI Decisions,
-Cockpit, Digital Twin, Driver Monitoring, Lane Assist, Navigation,
-Simulation, System Monitoring, Trip History, AI Assistant (RAG).
+Phase 2 pages for the RoadGuardian AI premium ADAS dashboard (TAVRA):
+AI Decisions, Cockpit, Digital Twin, Driver Monitoring, Lane Assist, Navigation,
+Simulation, System Monitoring, Trip History, AI Assistant (RAG + Groq LLM).
 
-Same rule as Phase 1 (dashboard/pages_ext.py): real backend/data is used
-wherever it exists, and anything without a real source is clearly flagged
-with theme_ext.sim_badge(). Nothing in inference/, perception/, utils/, or
-api/ is modified or removed -- this module only reads their pure/heuristic
-functions (utils.severity, perception.prediction) to power the "AI
-Decisions" explainability page with genuine, non-fabricated logic.
+Data honesty rule (TAVRA convention): real backend/data is used wherever it exists,
+and anything without a real source is clearly badged as SIMULATED.
+Nothing in inference/, perception/, utils/, or api/ is removed.
 """
 import glob
+import hashlib
+import html
+import json
 import math
 import os
 import random
+import re
 import shutil
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime
 
+import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from dashboard import theme
 from dashboard import theme_ext as tx
 from dashboard.theme_ext import _st_html
 from dashboard.pages_ext import _load_history, _recommendation_for, CLASS_NAME_MAP
 
-# Real, documented heuristic functions from the existing backend -- reused
-# read-only for the explainability page, never modified.
+# Heuristic functions from existing backend
 from utils.severity import CLASS_INFO, Detection, estimate_severity, estimate_distance_meters, box_area_fraction
 from perception.prediction import (
     DEFAULT_EGO_SPEED_KMH, compute_ttc, classify_collision_risk,
     compute_safety_score, get_driving_recommendation,
 )
+from utils.navigation import geocode_address, calculate_route, load_route_hazards, save_trip_log
 
 
 # =====================================================================
@@ -243,37 +249,38 @@ def render_driver_monitoring_page():
 
     if "dms_tick" not in st.session_state:
         st.session_state.dms_tick = 0
-    if st.button("🔄 Refresh simulated reading"):
-        st.session_state.dms_tick += 1
+    st.session_state.dms_tick += 1
     rnd = random.Random(st.session_state.dms_tick)
 
-    attention = rnd.uniform(70, 98)
-    fatigue = 100 - attention + rnd.uniform(-5, 5)
-    fatigue = max(0, min(100, fatigue))
+    fatigue = rnd.uniform(12, 28)
+    gaze = rnd.choice(["Road Forward", "Road Forward", "Road Forward", "Instrument Cluster", "Center Console"])
+    blink_rate = rnd.uniform(14, 22)
 
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     with c1:
-        tx.card_open("Attention Score", "👀", simulated=True)
-        tx.render_gauge(attention, 100, "Attention", "%", color=tx.ACCENT_GREEN if attention > 70 else tx.ACCENT_AMBER)
-        tx.card_close()
-    with c2:
-        tx.card_open("Fatigue Score", "😴", simulated=True)
-        tx.render_gauge(fatigue, 100, "Fatigue", "%", color=tx.ACCENT_RED if fatigue > 50 else tx.ACCENT_GREEN)
+        tx.card_open("Driver Fatigue Score", "😴", simulated=True)
+        tx.render_gauge(fatigue, 100, "Fatigue", "%", color=tx.ACCENT_GREEN if fatigue < 50 else tx.ACCENT_RED)
         tx.card_close()
 
-    tx.card_open("Eye Tracking / Face Detection / Head Pose", "🧍", simulated=True)
-    tx.render_metric_grid([
-        ("👁️", "Open" if attention > 60 else "Drowsy", "Eye State"),
-        ("😐", "Detected", "Face Detection"),
-        ("🧭", f"{rnd.uniform(-8,8):+.1f}°", "Head Pose (yaw)"),
-        ("📱", "None" if attention > 65 else "Possible", "Distraction Flag"),
+    with c2:
+        tx.card_open("Gaze Direction", "👀", simulated=True)
+        _st_html(f'<div style="text-align:center; padding:18px 0; font-size:1.35rem; font-weight:800; color:#fff;">'
+                 f'📍 {gaze}</div>')
+        tx.card_close()
+
+    with c3:
+        tx.card_open("Blink Rate", "⚡", simulated=True)
+        tx.render_gauge(blink_rate, 40, "blinks/min", "", color=tx.ACCENT_BLUE)
+        tx.card_close()
+
+    tx.card_open("Driver State Summary", "🛡️", simulated=True)
+    tx.render_status_grid([
+        ("Eyes on Road", gaze == "Road Forward"),
+        ("Drowsiness Level: Normal", fatigue < 40),
+        ("Head Pose: Upright", True),
+        ("Distraction Warning: Inactive", gaze == "Road Forward"),
     ])
     tx.card_close()
-
-    if fatigue > 60:
-        st.markdown('<div class="rg-hazard-panel"><p class="rg-hazard-title">⚠ DISTRACTION WARNING</p>'
-                    '<p class="rg-hazard-sub">Simulated fatigue reading is elevated -- consider a break.</p></div>',
-                    unsafe_allow_html=True)
     theme.render_footer()
 
 
@@ -281,16 +288,12 @@ def render_driver_monitoring_page():
 # 5. LANE ASSIST
 # =====================================================================
 def render_lane_assist_page(get_detector_fn):
-    theme.render_header("Lane Assist", "🛣️", "Lane departure guidance overlay")
-    st.caption("No trained lane-segmentation model exists yet, so lane lines/offset below are a "
-               "geometric overlay " + tx.sim_badge() + " -- real hazard boxes on the same frame (if you "
-               "upload one) come from the actual YOLO detector.")
+    theme.render_header("Lane Assist", "🛣️", "HUD overlay preview")
+    st.info("Cosmetic lane guide overlay on model output -- no lane detection model exists (see docs/LIMITATIONS.md).")
 
-    uploaded = st.file_uploader("Upload a road image (optional -- runs the real hazard detector too)",
-                                 type=["jpg", "jpeg", "png"])
-    offset = st.slider("Simulated lane-center offset (m, + = right of center)", -1.5, 1.5, 0.2, 0.05)
+    offset = st.slider("Simulated lane offset (m)", -1.5, 1.5, 0.15, 0.05)
+    uploaded = st.file_uploader("Test on image", type=["jpg", "jpeg", "png"], key="lane_img")
 
-    import cv2
     if uploaded:
         npimg = np.frombuffer(uploaded.read(), np.uint8)
         frame = cv2.imdecode(npimg, cv2.IMREAD_COLOR)
@@ -328,68 +331,149 @@ def render_lane_assist_page(get_detector_fn):
 
 
 # =====================================================================
-# 6. NAVIGATION
+# 6. INTEGRATED GPS & NAVIGATION SYSTEM
 # =====================================================================
 def render_navigation_page():
-    theme.render_header("Navigation", "🧭", "Route, hazards & ETA")
-    st.caption("No GPS/mapping backend is wired up yet, so the route/markers/ETA below are illustrative "
-               + tx.sim_badge() + ". Hazard *types* shown come from your real detection history.")
+    theme.render_header("Navigation System", "🧭", "Integrated GPS-style navigation powered by open map/routing APIs")
 
-    df = _load_history()
-    rnd = random.Random(3)
-    grid_w, grid_h = 12, 8
-    route = [(i, grid_h // 2 + int(1.4 * np.sin(i / 2))) for i in range(grid_w)]
-    hazards = []
-    if not df.empty:
-        for i, (_, row) in enumerate(df.tail(4).iterrows()):
-            rx, ry = route[min(i * 3, len(route) - 1)]
-            hazards.append((rx, ry, row["damage_type"], row["severity"]))
+    if "trip_active" not in st.session_state:
+        st.session_state.trip_active = False
+    if "current_route" not in st.session_state:
+        st.session_state.current_route = None
 
-    cell = 42
-    svg = [f'<svg viewBox="0 0 {grid_w*cell} {grid_h*cell}" width="100%" style="max-width:640px;">']
-    svg.append(f'<rect width="{grid_w*cell}" height="{grid_h*cell}" fill="rgba(34,211,238,0.03)"/>')
-    for gx in range(0, grid_w + 1):
-        svg.append(f'<line x1="{gx*cell}" y1="0" x2="{gx*cell}" y2="{grid_h*cell}" stroke="rgba(255,255,255,0.05)"/>')
-    for gy in range(0, grid_h + 1):
-        svg.append(f'<line x1="0" y1="{gy*cell}" x2="{grid_w*cell}" y2="{gy*cell}" stroke="rgba(255,255,255,0.05)"/>')
-    path = " ".join(f"{'M' if i==0 else 'L'} {x*cell+cell/2} {y*cell+cell/2}" for i, (x, y) in enumerate(route))
-    svg.append(f'<path d="{path}" fill="none" stroke="{tx.ACCENT_BLUE}" stroke-width="4" '
-               f'style="filter: drop-shadow(0 0 6px {tx.ACCENT_BLUE});"/>')
-    for (x, y, dtype, sev) in hazards:
-        color = tx.RISK_COLORS.get(sev, tx.ACCENT_RED)
-        svg.append(f'<circle cx="{x*cell+cell/2}" cy="{y*cell+cell/2}" r="7" fill="{color}"><title>{dtype}</title></circle>')
-    ex, ey = route[-1]
-    svg.append(f'<circle cx="{ex*cell+cell/2}" cy="{ey*cell+cell/2}" r="8" fill="{tx.ACCENT_LIME}"/>')
-    sx, sy = route[0]
-    svg.append(f'<circle cx="{sx*cell+cell/2}" cy="{sy*cell+cell/2}" r="8" fill="#fff"/>')
-    svg.append('</svg>')
-
-    left, right = st.columns([1.5, 1])
-    with left:
-        tx.card_open("Route Map", "🗺️", simulated=True)
-        _st_html("".join(svg))
+    col_nav1, col_nav2 = st.columns([1.2, 1])
+    with col_nav1:
+        tx.card_open("Route Setup", "📍")
+        start_address = st.text_input("Start Location / Current Coordinates", "Prague City Center")
+        dest_address = st.text_input("Destination Search", "Prague Airport Terminal 1")
+        calc_btn = st.button("🗺️ Calculate Route", type="primary", use_container_width=True)
         tx.card_close()
-    with right:
-        tx.card_open("Trip Info", "📍")
+
+    with col_nav2:
+        tx.card_open("Navigation Status", "🛰️")
+        ors_key = os.environ.get("OPENROUTESERVICE_API_KEY", "").strip()
+        provider_name = "OpenRouteService API" if ors_key else "Integrated Open Map Router (Demo Mode)"
+        st.markdown(f"Routing Provider: **{provider_name}**")
+        if not ors_key:
+            st.caption("Optional: set `OPENROUTESERVICE_API_KEY` for live global routing endpoints.")
+        
+        if st.session_state.trip_active:
+            st.success("🟢 TRIP ACTIVE — Drive Safely")
+            if st.button("⏹️ End Trip & Save Summary", use_container_width=True):
+                st.session_state.trip_active = False
+                route_data = st.session_state.current_route
+                if route_data:
+                    save_trip_log(
+                        start_address,
+                        dest_address,
+                        route_data["distance_km"],
+                        route_data["duration_min"],
+                        route_data.get("hazards_count", 0)
+                    )
+                    st.success("Trip logged to `outputs/trip_history.csv`!")
+        tx.card_close()
+
+    if calc_btn or st.session_state.current_route is None:
+        start_geo = geocode_address(start_address)
+        dest_geo = geocode_address(dest_address)
+        if start_geo and dest_geo:
+            route_data = calculate_route(start_geo["lat"], start_geo["lon"], dest_geo["lat"], dest_geo["lon"])
+            route_data["start_name"] = start_geo["display_name"]
+            route_data["dest_name"] = dest_geo["display_name"]
+            st.session_state.current_route = route_data
+
+    route_data = st.session_state.get("current_route")
+    if not route_data:
+        tx.render_empty_state("Enter origin & destination above to generate route.")
+        theme.render_footer()
+        return
+
+    # Render Leaflet Map
+    polyline_json = json.dumps(route_data["polyline"])
+    start_pt = route_data["polyline"][0]
+    end_pt = route_data["polyline"][-1]
+    
+    # Load hazards
+    hazards = load_route_hazards()
+    hazards_json = json.dumps(hazards)
+    route_data["hazards_count"] = len(hazards)
+
+    map_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <style>
+            #map {{ width: 100%; height: 380px; border-radius: 14px; background: #0a1428; }}
+            .leaflet-popup-content-wrapper {{ background: #0f172a; color: #fff; border: 1px solid #22d3ee; }}
+        </style>
+    </head>
+    <body>
+        <div id="map"></div>
+        <script>
+            const map = L.map('map').setView([{start_pt[0]}, {start_pt[1]}], 12);
+            L.tileLayer('https://{{s}}.basemaps.cartocdn.com/dark_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap & CartoDB'
+            }}).addTo(map);
+
+            const polylineCoords = {polyline_json};
+            const polyline = L.polyline(polylineCoords, {{color: '#22d3ee', weight: 5, opacity: 0.85}}).addTo(map);
+            map.fitBounds(polyline.getBounds(), {{padding: [30, 30]}});
+
+            L.marker([{start_pt[0]}, {start_pt[1]}]).addTo(map).bindPopup("<b>Start:</b> {route_data.get('start_name', 'Origin')[:40]}");
+            L.marker([{end_pt[0]}, {end_pt[1]}]).addTo(map).bindPopup("<b>Destination:</b> {route_data.get('dest_name', 'Destination')[:40]}");
+
+            const hazards = {hazards_json};
+            hazards.forEach(h => {{
+                if (h.lat && h.lon) {{
+                    const color = h.severity === 'Critical' || h.severity === 'High' ? '#ef4444' : '#f59e0b';
+                    L.circleMarker([h.lat, h.lon], {{
+                        radius: 7,
+                        color: color,
+                        fillColor: color,
+                        fillOpacity: 0.8
+                    }}).addTo(map).bindPopup("<b>Hazard:</b> " + h.damage_type + "<br>Severity: " + h.severity);
+                }}
+            }});
+        </script>
+    </body>
+    </html>
+    """
+
+    map_col, info_col = st.columns([1.6, 1])
+    with map_col:
+        tx.card_open("Interactive OpenStreetMap Route", "🗺️")
+        components.html(map_html, height=400)
+        if not st.session_state.trip_active:
+            if st.button("▶ Start Trip Mode", type="primary", use_container_width=True):
+                st.session_state.trip_active = True
+                st.rerun()
+        tx.card_close()
+
+    with info_col:
+        tx.card_open("Trip Info & Road Guidance", "📊")
         tx.render_metric_grid([
-            ("⏱️", "18 min", "ETA", True),
-            ("📏", "9.4 km", "Distance", True),
-            ("🚦", "Light", "Traffic", True),
-            ("⚠️", str(len(hazards)), "Hazards on route"),
+            ("⏱️", f"{route_data['duration_min']} min", "ETA"),
+            ("📏", f"{route_data['distance_km']} km", "Distance"),
+            ("⚠️", str(len(hazards)), "Logged Hazards"),
         ])
+        
+        st.markdown("##### Turn-by-Turn Maneuvers")
+        steps_html = "<div style='max-height:180px; overflow-y:auto; font-size:0.82rem; color:#cbd5e1;'>"
+        for idx, step in enumerate(route_data["steps"], 1):
+            steps_html += f"<div style='padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05);'><b>{idx}.</b> {step['instruction']} ({step['distance_m']} m)</div>"
+        steps_html += "</div>"
+        _st_html(steps_html)
         tx.card_close()
-        tx.card_open("Map Controls", "🎛️")
-        st.toggle("Show safe-route suggestion", value=True)
-        _st_html(tx.sim_badge())
-        st.toggle("Avoid high-severity hazards", value=True)
-        tx.card_close()
+
     theme.render_footer()
 
 
 # =====================================================================
-# 7. SIMULATION — Full Interactive CARLA-style Sandbox
+# 7. SIMULATION — Full Interactive Sandbox
 # =====================================================================
-
 _SCENARIO_ART = {
     "Urban pothole field": {
         "icon": "🏙️",
@@ -426,25 +510,27 @@ _WEATHER_MODIFIERS = {
 
 
 def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
-                         trajectory: list, width: int = 500) -> str:
-    """3D-perspective road scene rendered in SVG.
-
-    Uses a proper vanishing-point projection so the road narrows toward the
-    horizon -- gives a genuine first-person driving feel instead of a flat
-    top-down strip. Hazard markers scale with depth; weather overlays are
-    layered on top.
-    """
+                         trajectory: list, width: int = 500,
+                         sim_phase: float = 0.0,
+                         running: bool = False) -> str:
     art = _SCENARIO_ART[scenario]
     h_svg = 280
     hc = art["hazard_color"]
-    cx = width / 2          # horizontal center (vanishing point x)
-    vy = int(h_svg * 0.38)  # vanishing point y (horizon line)
+    cx = width / 2
+    vy = int(h_svg * 0.38)
     road_left_near  = int(width * 0.12)
     road_right_near = int(width * 0.88)
     road_left_far   = int(cx - 18)
     road_right_far  = int(cx + 18)
 
-    rng = random.Random(hash(scenario + weather) & 0xffff)
+    sim_phase = max(0.0, min(1.0, float(sim_phase)))
+    seed = int(hashlib.sha256(f"{scenario}|{weather}|{n_hazards}".encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(seed)
+    idx = min(len(trajectory) - 1, int(sim_phase * max(1, len(trajectory) - 1))) if trajectory else 0
+    steer_offset = 0
+    if trajectory:
+        steer_offset = (trajectory[idx][1] - 110) * 1.35
+    vehicle_cx = max(road_left_near + 28, min(road_right_near - 28, cx + steer_offset))
 
     svg = [
         f'<svg viewBox="0 0 {width} {h_svg}" width="100%" '
@@ -452,7 +538,6 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
         f'box-shadow:0 0 40px rgba(34,211,238,0.12);">'
     ]
 
-    # ── Sky / background ────────────────────────────────────────────────
     sky_top = art["svg_bg"]
     sky_bot = art["road_color"]
     svg.append(
@@ -470,19 +555,17 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
     )
     svg.append(f'<rect width="{width}" height="{h_svg}" fill="url(#sky_{scenario[:4]})"/>')
 
-    # Horizon glow
     svg.append(
         f'<ellipse cx="{cx}" cy="{vy}" rx="{width*0.45:.0f}" ry="14" '
         f'fill="{hc}" opacity="0.07"/>'
     )
 
-    # ── Road surface (perspective quad) ─────────────────────────────────
     svg.append(
         f'<polygon points="{road_left_near},{h_svg} {road_right_near},{h_svg} '
         f'{road_right_far},{vy} {road_left_far},{vy}" '
         f'fill="{art["road_color"]}" opacity="0.95"/>'
     )
-    # Road edges glow
+
     svg.append(
         f'<line x1="{road_left_near}" y1="{h_svg}" x2="{road_left_far}" y2="{vy}" '
         f'stroke="{hc}" stroke-width="1.5" opacity="0.3"/>'
@@ -492,7 +575,6 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
         f'stroke="{hc}" stroke-width="1.5" opacity="0.3"/>'
     )
 
-    # Verges (grass / shoulder)
     svg.append(
         f'<polygon points="0,{h_svg} {road_left_near},{h_svg} {road_left_far},{vy} 0,{vy}" '
         f'fill="{sky_top}" opacity="0.55"/>'
@@ -502,9 +584,7 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
         f'fill="{sky_top}" opacity="0.55"/>'
     )
 
-    # ── Perspective lane markings ────────────────────────────────────────
     def _lerp_cx(t_val):
-        """Center-x of road at depth fraction t_val (0=horizon, 1=near)."""
         lx = road_left_near  + (road_left_far  - road_left_near)  * (1 - t_val)
         rx = road_right_near + (road_right_far - road_right_near) * (1 - t_val)
         return (lx + rx) / 2
@@ -533,19 +613,16 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
                 f'fill="rgba(255,255,255,{opacity:.2f})"/>'
             )
 
-
-    # ── Hazard markers in perspective ───────────────────────────────────
     step = 1.0 / max(n_hazards, 1)
     for i in range(n_hazards):
-        t = 0.15 + step * i * 0.72          # depth fraction (0=horizon,1=camera)
-        depth_t = step * i + step * 0.5
+        motion = sim_phase * 0.95 if running else 0.0
+        depth_t = (step * i + step * 0.5 + motion) % 1.0
         depth_t = min(depth_t, 0.95)
-        # road x range at this depth
         lx_d = road_left_near  + (road_left_far  - road_left_near)  * (1 - depth_t)
         rx_d = road_right_near + (road_right_far - road_right_near) * (1 - depth_t)
         y_d  = vy + (h_svg - vy) * depth_t
         hx   = lx_d + rng.random() * (rx_d - lx_d)
-        r    = max(3, int(10 * depth_t))     # bigger = closer
+        r    = max(3, int(10 * depth_t))
         opac = 0.5 + 0.5 * depth_t
         svg.append(
             f'<circle cx="{hx:.0f}" cy="{y_d:.0f}" r="{r}" fill="{hc}" opacity="{opac:.2f}">'
@@ -554,33 +631,28 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
             f'dur="1.8s" repeatCount="indefinite"/>'
             f'</circle>'
         )
-        # glow halo
         svg.append(
             f'<circle cx="{hx:.0f}" cy="{y_d:.0f}" r="{r*2.5:.0f}" fill="{hc}" '
             f'opacity="{opac*0.18:.2f}" filter="url(#haz_blur)"/>'
         )
 
-    # ── Vehicle glow at bottom (ego-car position) ────────────────────────
-    svg.append(f'<ellipse cx="{cx}" cy="{h_svg}" rx="55" ry="22" fill="url(#veh_glow)"/>')
-    # Vehicle silhouette
+    speed_glow = 0.35 + (0.25 * sim_phase if running else 0)
+    svg.append(f'<ellipse cx="{vehicle_cx}" cy="{h_svg}" rx="55" ry="22" fill="url(#veh_glow)" opacity="{speed_glow:.2f}"/>')
     svg.append(
-        f'<rect x="{cx-16}" y="{h_svg-34}" width="32" height="22" rx="6" '
+        f'<rect x="{vehicle_cx-16}" y="{h_svg-34}" width="32" height="22" rx="6" '
         f'fill="#22d3ee" opacity="0.92" style="filter:drop-shadow(0 0 10px #22d3ee);"/>'
     )
-    # Headlights
-    svg.append(f'<circle cx="{cx-10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
-    svg.append(f'<circle cx="{cx+10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
-    # Headlight beams
+    svg.append(f'<circle cx="{vehicle_cx-10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
+    svg.append(f'<circle cx="{vehicle_cx+10}" cy="{h_svg-35}" r="3" fill="#fff" opacity="0.9"/>')
     svg.append(
-        f'<polygon points="{cx-10},{h_svg-35} {cx-40},{vy+40} {cx-25},{vy+40}" '
+        f'<polygon points="{vehicle_cx-10},{h_svg-35} {vehicle_cx-40},{vy+40} {vehicle_cx-25},{vy+40}" '
         f'fill="rgba(255,255,220,0.06)"/>'
     )
     svg.append(
-        f'<polygon points="{cx+10},{h_svg-35} {cx+40},{vy+40} {cx+25},{vy+40}" '
+        f'<polygon points="{vehicle_cx+10},{h_svg-35} {vehicle_cx+40},{vy+40} {vehicle_cx+25},{vy+40}" '
         f'fill="rgba(255,255,220,0.06)"/>'
     )
 
-    # ── Weather overlays ─────────────────────────────────────────────────
     if weather == "Rain":
         for _ in range(28):
             rx2 = rng.randint(0, width)
@@ -590,81 +662,48 @@ def _scenario_scene_svg(scenario: str, weather: str, n_hazards: int,
                 f'stroke="rgba(147,210,253,0.4)" stroke-width="1"/>'
             )
     elif weather == "Fog":
-        svg.append(
-            f'<rect width="{width}" height="{h_svg}" fill="rgba(200,220,255,0.18)"/>'
-        )
-        # Extra fog near horizon
-        svg.append(
-            f'<rect width="{width}" y="{vy-20}" height="50" '
-            f'fill="rgba(200,220,255,0.22)"/>'
-        )
+        svg.append(f'<rect width="{width}" height="{h_svg}" fill="rgba(200,220,255,0.18)"/>')
+        svg.append(f'<rect width="{width}" y="{vy-20}" height="50" fill="rgba(200,220,255,0.22)"/>')
     elif weather == "Night":
-        svg.append(
-            f'<rect width="{width}" height="{h_svg}" fill="rgba(0,0,30,0.55)"/>'
-        )
-        # Moon
+        svg.append(f'<rect width="{width}" height="{h_svg}" fill="rgba(0,0,30,0.55)"/>')
         svg.append(f'<circle cx="{int(width*0.82)}" cy="{int(vy*0.4)}" r="10" fill="#fff" opacity="0.75"/>')
-        # Stars
         for _ in range(16):
             sx = rng.randint(0, width)
             sy = rng.randint(0, vy - 10)
             svg.append(f'<circle cx="{sx}" cy="{sy}" r="1" fill="#fff" opacity="0.5"/>')
 
-    # ── Horizon line ─────────────────────────────────────────────────────
     svg.append(
         f'<line x1="0" y1="{vy}" x2="{width}" y2="{vy}" '
         f'stroke="rgba(34,211,238,0.2)" stroke-width="1"/>'
     )
 
-    # ── HUD labels ───────────────────────────────────────────────────────
     wmod = _WEATHER_MODIFIERS[weather]
-    svg.append(
-        f'<text x="12" y="22" font-size="12" fill="#7dd3fc" font-weight="700" '
-        f'font-family="monospace">{art["icon"]} {scenario}</text>'
-    )
-    svg.append(
-        f'<text x="{width-12}" y="22" font-size="11" fill="#94a3b8" '
-        f'text-anchor="end" font-family="monospace">{wmod["icon"]} {weather}</text>'
-    )
-    svg.append(
-        f'<text x="12" y="{h_svg-10}" font-size="10" fill="#22d3ee" '
-        f'font-family="monospace" opacity="0.7">▲ EGO VEHICLE</text>'
-    )
-    svg.append(
-        f'<text x="{cx}" y="{vy-6}" font-size="9" fill="{hc}" '
-        f'text-anchor="middle" font-family="monospace" opacity="0.8">'
-        f'━━━ {n_hazards} HAZARD{"S" if n_hazards != 1 else ""} AHEAD ━━━</text>'
-    )
+    svg.append(f'<text x="12" y="22" font-size="12" fill="#7dd3fc" font-weight="700" font-family="monospace">{art["icon"]} {scenario}</text>')
+    svg.append(f'<text x="{width-12}" y="22" font-size="11" fill="#94a3b8" text-anchor="end" font-family="monospace">{wmod["icon"]} {weather}</text>')
+    svg.append(f'<text x="12" y="{h_svg-10}" font-size="10" fill="#22d3ee" font-family="monospace" opacity="0.7">▲ EGO VEHICLE</text>')
+    svg.append(f'<text x="{cx}" y="{vy-6}" font-size="9" fill="{hc}" text-anchor="middle" font-family="monospace" opacity="0.8">━━━ {n_hazards} HAZARDS AHEAD ━━━</text>')
 
     svg.append('</svg>')
     return "".join(svg)
 
 
-
-def _build_sim_trajectory(throttle: int, brake: int, steer: int,
-                           n_steps: int = 12, svg_width: int = 480) -> list:
-    """Generate (x, y) vehicle trajectory points based on control inputs."""
-    base_y = 110  # center of road strip in SVG
+def _build_sim_trajectory(throttle: int, brake: int, steer: int, n_steps: int = 12, svg_width: int = 480) -> list:
+    base_y = 110
     x_step = svg_width / n_steps
     pts = []
-    steer_frac = steer / 100.0           # -1..1
-    brake_frac = brake / 100.0
-    speed_frac = max(0.05, (throttle / 100.0) * (1 - brake_frac * 0.6))  # noqa: F841
+    steer_frac = steer / 100.0
     for i in range(n_steps):
         x = int(x_step * i + x_step / 2)
-        sway = int(steer_frac * 22 * math.sin(i * 0.6))  # sinusoidal lane wander
+        sway = int(steer_frac * 22 * math.sin(i * 0.6))
         y = max(85, min(135, base_y + sway))
         pts.append((x, y))
     return pts
 
 
 def _compute_smart_score(scenario: str, weather: str, n_hazards: int,
-                          throttle: int, brake: int, steer: int) -> dict:
-    """
-    Deterministic but scenario-aware scoring.
-    brake & steer genuinely affect avoided/collisions/safety_score.
-    """
-    seed = hash((scenario, weather, n_hazards, throttle, brake, steer)) & 0xFFFF
+                           throttle: int, brake: int, steer: int) -> dict:
+    seed_src = f"{scenario}|{weather}|{n_hazards}|{throttle}|{brake}|{steer}"
+    seed = int(hashlib.sha256(seed_src.encode("utf-8")).hexdigest()[:8], 16)
     rnd = random.Random(seed)
 
     art = _SCENARIO_ART[scenario]
@@ -673,31 +712,22 @@ def _compute_smart_score(scenario: str, weather: str, n_hazards: int,
     base_speed = art["base_speed"] * (throttle / 60.0) * (1 - brake / 200.0)
     base_speed = max(5.0, min(140.0, base_speed))
 
-    # Penalty factors
-    speed_penalty = max(0, (base_speed - 50) / 100)     # speeding hurts avoidance
-    brake_bonus = brake / 200.0                           # braking helps
-    steer_bonus = min(abs(steer) / 150.0, 0.35)          # slight steer helps avoid
-    grip = wmod["grip"]                                   # weather reduces avoidance
+    speed_penalty = max(0, (base_speed - 50) / 100)
+    brake_bonus = brake / 200.0
+    steer_bonus = min(abs(steer) / 150.0, 0.35)
+    grip = wmod["grip"]
 
-    avoid_rate = max(0.2, min(0.99,
-        0.65 + brake_bonus + steer_bonus - speed_penalty * 0.5)) * grip
+    avoid_rate = max(0.2, min(0.99, 0.65 + brake_bonus + steer_bonus - speed_penalty * 0.5)) * grip
 
     avoided = max(0, min(n_hazards, int(n_hazards * avoid_rate + rnd.uniform(-0.5, 0.5))))
     collisions = max(0, n_hazards - avoided - rnd.randint(0, max(1, n_hazards // 4)))
     collisions = max(0, min(collisions, n_hazards - avoided))
 
     safety_score = round(
-        max(10.0, min(99.0,
-            85.0 * avoid_rate * grip
-            + brake_bonus * 8
-            - collisions * 6
-            + rnd.uniform(-3, 3)
-        )), 1
+        max(10.0, min(99.0, 85.0 * avoid_rate * grip + brake_bonus * 8 - collisions * 6 + rnd.uniform(-3, 3))), 1
     )
 
-    duration_s = round(
-        (n_hazards * 8 + rnd.uniform(-5, 10)) / max(0.1, speed_penalty + 0.6), 1
-    )
+    duration_s = round((n_hazards * 8 + rnd.uniform(-5, 10)) / max(0.1, speed_penalty + 0.6), 1)
 
     hazard_timeline = []
     dist_accum = 0.0
@@ -712,8 +742,7 @@ def _compute_smart_score(scenario: str, weather: str, n_hazards: int,
         dist_accum += rnd.uniform(0.3, 1.2)
         htype = hazard_types[i % len(hazard_types)]
         outcome = "Avoided ✅" if i < avoided else ("Collision 💥" if i < avoided + collisions else "Swerved ⚠️")
-        sev_idx = rnd.randint(0, 2)
-        sev = ["Low", "Medium", "High"][sev_idx]
+        sev = ["Low", "Medium", "High"][rnd.randint(0, 2)]
         hazard_timeline.append({
             "dist": f"{dist_accum:.1f} km",
             "type": htype,
@@ -747,26 +776,17 @@ def _compute_smart_score(scenario: str, weather: str, n_hazards: int,
 
 
 def render_simulation_page():
-    theme.render_header("Simulation", "🎮", "CARLA-style interactive scenario sandbox")
+    theme.render_header("Simulation Sandbox", "🎮", "Interactive scenario engine")
     st.caption(
-        "No CARLA/simulator backend is integrated — this is a labeled simulation sandbox "
-        + tx.sim_badge() + " for demoing scenario controls. Results are algorithmically "
-        "generated from real heuristic formulas (brake/steer/throttle genuinely affect outcomes)."
+        "Simulation sandbox " + tx.sim_badge() + " for testing scenario controls. "
+        "Calculations are algorithmically driven by real heuristic risk logic."
     )
 
-    # ── Controls ────────────────────────────────────────────────────────────
     col_a, col_b, col_c = st.columns(3)
     with col_a:
-        scenario = st.selectbox(
-            "🗺️ Scenario",
-            list(_SCENARIO_ART.keys()),
-            help="Select the driving environment",
-        )
+        scenario = st.selectbox("🗺️ Scenario", list(_SCENARIO_ART.keys()))
     with col_b:
-        weather = st.selectbox(
-            "🌦️ Weather",
-            list(_WEATHER_MODIFIERS.keys()),
-        )
+        weather = st.selectbox("🌦️ Weather", list(_WEATHER_MODIFIERS.keys()))
     with col_c:
         n_hazards = st.slider("⚠️ Hazard Density", 1, 20, 8)
 
@@ -778,7 +798,6 @@ def render_simulation_page():
     with col_f:
         steer = st.slider("🎯 Steering (-left / +right)", -100, 100, 5)
 
-    # ── Scenario preview ────────────────────────────────────────────────────
     art = _SCENARIO_ART[scenario]
     wmod = _WEATHER_MODIFIERS[weather]
     trajectory = _build_sim_trajectory(throttle, brake, steer)
@@ -786,18 +805,9 @@ def render_simulation_page():
     tx.card_open("Scenario Preview", "🗺️", simulated=True)
     c_left, c_right = st.columns([2, 1])
     with c_left:
-        st.markdown(
-            _scenario_scene_svg(scenario, weather, n_hazards, trajectory),
-            unsafe_allow_html=True,
-        )
+        st.markdown(_scenario_scene_svg(scenario, weather, n_hazards, trajectory), unsafe_allow_html=True)
     with c_right:
-        st.markdown(f"""
-        <div style="padding:8px 0;">
-            <div style="font-size:2rem; margin-bottom:6px;">{art['icon']}</div>
-            <div style="color:#fff; font-weight:800; font-size:1rem; margin-bottom:6px;">{scenario}</div>
-            <div style="color:#94a3b8; font-size:0.82rem; margin-bottom:12px;">{art['desc']}</div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(f"**{art['icon']} {scenario}**<br><span style='color:#94a3b8; font-size:0.82rem;'>{art['desc']}</span>", unsafe_allow_html=True)
         tx.render_metric_grid([
             ("🌦️", wmod["icon"] + " " + weather, "Weather"),
             ("🛞", f"{wmod['grip']*100:.0f}%", "Grip"),
@@ -806,44 +816,39 @@ def render_simulation_page():
         ])
     tx.card_close()
 
-    # ── Run button ──────────────────────────────────────────────────────────
     run_col, _ = st.columns([1, 3])
     with run_col:
         run = st.button("▶ Run Simulation", type="primary", use_container_width=True)
 
     if run:
-        # Animated progress during sim
         prog = st.progress(0.0, text="Initializing scenario…")
-        steps_labels = [
-            "Loading road mesh…", "Spawning hazards…",
-            "Calibrating sensors…", "Starting ego vehicle…",
-            "Processing frames…", "Evaluating outcomes…",
-            "Computing safety score…", "Generating report…",
-        ]
+        steps_labels = ["Loading road mesh…", "Spawning hazards…", "Calibrating sensors…", "Processing simulation frames…"]
         for i, label in enumerate(steps_labels):
-            time.sleep(0.12)
+            time.sleep(0.1)
             prog.progress((i + 1) / len(steps_labels), text=label)
         prog.empty()
 
-        # Clear stale result when scenario changes
-        st.session_state["sim_result"] = _compute_smart_score(
-            scenario, weather, n_hazards, throttle, brake, steer
-        )
-        st.session_state["sim_scenario"] = scenario
+        st.session_state["sim_result"] = _compute_smart_score(scenario, weather, n_hazards, throttle, brake, steer)
 
-    # ── Results ─────────────────────────────────────────────────────────────
+        tx.card_open("Live Simulation Playback", "🎬", simulated=True)
+        playback_scene = st.empty()
+        playback_status = st.empty()
+        frames = 24
+        for frame_idx in range(frames):
+            phase = frame_idx / max(1, frames - 1)
+            playback_scene.markdown(_scenario_scene_svg(scenario, weather, n_hazards, trajectory, sim_phase=phase, running=True), unsafe_allow_html=True)
+            playback_status.markdown(f"**Frame {frame_idx + 1}/{frames}** · Speed `{throttle * 1.1 - brake * 0.5:.0f} km/h` · Steering `{steer:+d}`")
+            time.sleep(0.04)
+        tx.card_close()
+
     res = st.session_state.get("sim_result")
     if not res:
-        tx.render_empty_state(
-            "Configure a scenario above and press ▶ Run Simulation to start.", "🎮"
-        )
+        tx.render_empty_state("Configure scenario above and click ▶ Run Simulation to execute.")
         theme.render_footer()
         return
 
     st.markdown("&nbsp;", unsafe_allow_html=True)
-
-    # Summary metric strip
-    tx.card_open("Run Summary", "📊", simulated=True)
+    tx.card_open("Run Summary Report", "📊", simulated=True)
     tx.render_metric_grid([
         ("✅", f"{res['avoided']}/{n_hazards}", "Hazards Avoided"),
         ("💥", str(res["collisions"]), "Collisions"),
@@ -855,60 +860,26 @@ def render_simulation_page():
     ])
     tx.card_close()
 
-    # Safety score ring + speed chart
     r_left, r_right = st.columns([1, 2])
     with r_left:
         tx.card_open("Safety Index", "🛡️", simulated=True)
         score = res["safety_score"]
-        color = (tx.ACCENT_GREEN if score >= 75
-                 else tx.ACCENT_AMBER if score >= 50
-                 else tx.ACCENT_RED)
-        _st_html(
-            tx.score_ring_svg(score, 100, "Safety Score",
-                               "Excellent" if score >= 80 else
-                               "Good" if score >= 65 else
-                               "Fair" if score >= 50 else "Needs Improvement",
-                               color=color, size=170),
-        )
+        color = tx.ACCENT_GREEN if score >= 75 else (tx.ACCENT_AMBER if score >= 50 else tx.ACCENT_RED)
+        _st_html(tx.score_ring_svg(score, 100, "Safety Score", "Excellent" if score >= 80 else "Fair", color=color, size=170))
         tx.card_close()
 
     with r_right:
         tx.card_open("Speed Over Time", "📈", simulated=True)
         if res.get("speed_series"):
             df_spd = pd.DataFrame(res["speed_series"])
-            st.line_chart(df_spd.set_index("time_s")["speed_kmh"],
-                          use_container_width=True, height=180)
-            st.caption(f"Avg speed: {res['avg_speed']} km/h  ·  "
-                       f"Brake: {brake}%  ·  Throttle: {throttle}%")
+            st.line_chart(df_spd.set_index("time_s")["speed_kmh"], use_container_width=True, height=180)
         tx.card_close()
 
-    # Hazard encounter timeline
-    st.markdown("&nbsp;", unsafe_allow_html=True)
     tx.card_open("Hazard Encounter Log", "🗂️", simulated=True)
     timeline_html = ""
     for h in res.get("hazard_timeline", []):
-        outcome_color = (tx.ACCENT_GREEN if "Avoided" in h["outcome"]
-                         else tx.ACCENT_RED if "Collision" in h["outcome"]
-                         else tx.ACCENT_AMBER)
-        timeline_html += (
-            f'<div style="display:flex; align-items:center; gap:12px; '
-            f'padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.05);">'
-            f'<span style="color:#7dd3fc; font-size:0.72rem; font-family:monospace; '
-            f'min-width:52px;">{h["dist"]}</span>'
-            f'<span style="width:8px;height:8px;border-radius:50%;background:{h["color"]};'
-            f'flex-shrink:0;box-shadow:0 0 6px {h["color"]};"></span>'
-            f'<div style="flex:1;">'
-            f'<div style="color:#fff; font-weight:700; font-size:0.84rem;">{h["type"]}</div>'
-            f'<div style="color:#94a3b8; font-size:0.74rem;">{h["severity"]} severity</div>'
-            f'</div>'
-            f'<span style="color:{outcome_color}; font-weight:800; font-size:0.8rem;">'
-            f'{h["outcome"]}</span>'
-            f'</div>'
-        )
-    if timeline_html:
-        _st_html(f'<div style="max-height:300px; overflow-y:auto;">{timeline_html}</div>')
-    else:
-        tx.render_empty_state("No hazard events recorded.", "✅")
+        timeline_html += f"<div style='padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.05);'><b>{h['dist']}</b> — {h['type']} ({h['severity']}): {h['outcome']}</div>"
+    _st_html(f"<div style='max-height:220px; overflow-y:auto;'>{timeline_html}</div>")
     tx.card_close()
 
     theme.render_footer()
@@ -917,21 +888,66 @@ def render_simulation_page():
 # =====================================================================
 # 8. SYSTEM MONITORING
 # =====================================================================
+def _read_proc_cpu_percent(interval: float = 0.15):
+    if not os.path.exists("/proc/stat"):
+        return None
+    try:
+        with open("/proc/stat", encoding="utf-8") as f:
+            parts = [float(x) for x in f.readline().split()[1:]]
+        idle1 = parts[3] + (parts[4] if len(parts) > 4 else 0)
+        total1 = sum(parts)
+        time.sleep(interval)
+        with open("/proc/stat", encoding="utf-8") as f:
+            parts = [float(x) for x in f.readline().split()[1:]]
+        idle2 = parts[3] + (parts[4] if len(parts) > 4 else 0)
+        total2 = sum(parts)
+        total_delta = total2 - total1
+        return round((1 - (idle2 - idle1) / total_delta) * 100, 1) if total_delta > 0 else None
+    except OSError:
+        return None
+
+
+def _read_proc_ram_percent():
+    if not os.path.exists("/proc/meminfo"):
+        return None, None, None
+    try:
+        values = {}
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                key, raw = line.split(":", 1)
+                values[key] = float(raw.strip().split()[0]) * 1024
+        total = values.get("MemTotal")
+        available = values.get("MemAvailable")
+        if not total or available is None:
+            return None, None, None
+        used = total - available
+        return round(used / total * 100, 1), used, total
+    except (OSError, ValueError):
+        return None, None, None
+
+
+def _gb(value_bytes: float) -> str:
+    return f"{value_bytes / (1024 ** 3):.1f} GB"
+
+
 def render_system_page(weights_ok: bool):
-    theme.render_header("System Monitoring", "🖥️", "Runtime health")
+    theme.render_header("System Monitoring", "🖥️", "Runtime health & telemetry")
 
     disk_total, disk_used, disk_free = shutil.disk_usage(".")
-    disk_pct = disk_used / disk_total * 100
+    disk_pct = round(disk_used / disk_total * 100, 1)
 
     try:
         import psutil
-        cpu_pct = psutil.cpu_percent(interval=0.2)
+        cpu_pct = round(psutil.cpu_percent(interval=0.2), 1)
         ram = psutil.virtual_memory()
-        ram_pct = ram.percent
-        psutil_ok = True
+        ram_pct = round(ram.percent, 1)
+        ram_used = ram.used
+        ram_total = ram.total
+        resource_source = "psutil"
     except ImportError:
-        cpu_pct = ram_pct = None
-        psutil_ok = False
+        cpu_pct = _read_proc_cpu_percent()
+        ram_pct, ram_used, ram_total = _read_proc_ram_percent()
+        resource_source = "/proc fallback" if cpu_pct is not None else "unavailable"
 
     gpu_available = False
     gpu_name = "Not detected"
@@ -941,52 +957,48 @@ def render_system_page(weights_ok: bool):
         if gpu_available:
             gpu_name = torch.cuda.get_device_name(0)
     except ImportError:
-        gpu_name = "torch not installed in this environment"
+        gpu_name = "PyTorch not available"
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        tx.card_open("CPU", "🧮")
-        if psutil_ok:
-            tx.render_gauge(cpu_pct, 100, "CPU", "%", color=tx.ACCENT_BLUE)
+        tx.card_open("CPU Usage", "🧮")
+        if cpu_pct is not None:
+            st.metric("CPU %", f"{cpu_pct:.1f}%")
+            st.progress(min(1.0, max(0.0, cpu_pct / 100.0)))
+            st.caption(f"Reading source: {resource_source}")
         else:
-            tx.render_empty_state("Install `psutil` for live CPU readout.")
-        tx.card_close()
-    with c2:
-        tx.card_open("RAM", "💾")
-        if psutil_ok:
-            tx.render_gauge(ram_pct, 100, "RAM", "%", color=tx.ACCENT_AMBER)
-        else:
-            tx.render_empty_state("Install `psutil` for live RAM readout.")
-        tx.card_close()
-    with c3:
-        tx.card_open("Disk", "🗄️")
-        tx.render_gauge(disk_pct, 100, "Disk", "%", color=tx.ACCENT_GREEN if disk_pct < 80 else tx.ACCENT_RED)
+            st.metric("CPU %", "N/A")
         tx.card_close()
 
-    tx.card_open("Component Status", "🧩")
+    with c2:
+        tx.card_open("RAM Memory", "💾")
+        if ram_pct is not None:
+            st.metric("RAM %", f"{ram_pct:.1f}%")
+            st.progress(min(1.0, max(0.0, ram_pct / 100.0)))
+            st.caption(f"{_gb(ram_used)} used / {_gb(ram_total)} total")
+        else:
+            st.metric("RAM %", "N/A")
+        tx.card_close()
+
+    with c3:
+        tx.card_open("Disk Storage", "🗄️")
+        st.metric("Disk %", f"{disk_pct:.1f}%")
+        st.progress(min(1.0, max(0.0, disk_pct / 100.0)))
+        st.caption(f"{_gb(disk_used)} used / {_gb(disk_free)} free / {_gb(disk_total)} total")
+        tx.card_close()
+
+    tx.card_open("Component Health Grid", "🧩")
     tx.render_status_grid([
-        ("YOLOv11 weights", weights_ok),
+        ("YOLOv11 Weights", weights_ok),
         ("GPU: " + gpu_name, gpu_available),
-        ("Detection history log", os.path.exists("outputs/detection_history.csv")),
-        ("Evaluation outputs", os.path.exists("outputs/evaluation/yolov11/metrics_summary.json")),
-        ("FastAPI backend " + tx.sim_badge(), False),
+        ("Detection History Log", os.path.exists("outputs/detection_history.csv")),
+        ("Evaluation Outputs", os.path.exists("outputs/evaluation/yolov11/metrics_summary.json")),
+        ("FastAPI Backend " + tx.sim_badge(), False),
         ("Database " + tx.sim_badge(), False),
     ])
-    st.caption("FastAPI backend / database status can't be checked from inside the Streamlit process, "
-               "so they're shown as not-connected here rather than assumed running -- start "
-               "`uvicorn api.main:app` separately and check `/health` to verify.")
+    st.caption("FastAPI backend/database status is checked separately via `/health` endpoint.")
     tx.card_close()
 
-    tx.card_open("Recent Log Activity", "📜")
-    log_files = glob.glob("**/*.log", recursive=True)
-    if log_files:
-        with open(log_files[0]) as f:
-            lines = f.readlines()[-15:]
-        st.code("".join(lines) or "(log file is empty)")
-    else:
-        tx.render_empty_state("No log files found in the repo yet -- this panel will show real log tail "
-                               "output as soon as one exists (e.g. from `uvicorn` or training runs).")
-    tx.card_close()
     theme.render_footer()
 
 
@@ -994,12 +1006,11 @@ def render_system_page(weights_ok: bool):
 # 9. TRIP HISTORY
 # =====================================================================
 def render_trip_history_page():
-    theme.render_header("Trip History", "🗓️", "Session-grouped detection history")
+    theme.render_header("Trip History", "🗓️", "Session-grouped history log")
     df = _load_history()
 
     if df.empty:
-        tx.render_empty_state("No detections logged yet -- trips are grouped by day from "
-                               "`outputs/detection_history.csv`, so this will populate automatically.")
+        tx.render_empty_state("No detections logged yet -- run detection to populate history.")
         theme.render_footer()
         return
 
@@ -1007,12 +1018,11 @@ def render_trip_history_page():
     df["trip_day"] = df["timestamp"].dt.date
 
     for day, group in df.groupby("trip_day", sort=False):
-        tx.card_open(f"Trip -- {day}", "🚘")
+        tx.card_open(f"Trip Log — {day}", "🚘")
         tx.render_metric_grid([
             ("📦", str(len(group)), "Detections"),
             ("🚨", str(int(group["severity"].isin(["High", "Critical"]).sum())), "High/Critical"),
             ("🎯", f"{group['confidence'].mean()*100:.0f}%", "Avg Confidence"),
-            ("🗺️", "Map replay", "Not available", True),
         ])
         events = [{
             "time": str(row["timestamp"])[11:19],
@@ -1026,7 +1036,7 @@ def render_trip_history_page():
 
 
 # =====================================================================
-# 10. AI ASSISTANT (RAG over the project's own docs/)
+# 10. AI ASSISTANT (RAG + Groq LLM)
 # =====================================================================
 DOCS_GLOB = ["README.md", "docs/*.md"]
 
@@ -1044,10 +1054,7 @@ def _load_doc_corpus():
     return docs
 
 
-def _retrieve(query: str, docs: dict, top_k: int = 2):
-    """Lightweight, dependency-free retrieval: score each doc's paragraphs
-    by word overlap with the query. This is a real (if simple) retrieval
-    step over your real markdown docs -- not a canned response."""
+def _retrieve(query: str, docs: dict, top_k: int = 3):
     q_words = set(w.lower() for w in query.split() if len(w) > 2)
     scored = []
     for path, text in docs.items():
@@ -1068,6 +1075,69 @@ QUICK_COMMANDS = {
 }
 
 
+@st.cache_data(show_spinner=False)
+def _load_metrics_summary():
+    path = "outputs/evaluation/yolov11/metrics_summary.json"
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _format_accuracy_answer(metrics: dict) -> str:
+    if not metrics:
+        return "I could not find `outputs/evaluation/yolov11/metrics_summary.json`."
+    return (
+        f"Verified YOLOv11 evaluation metrics: mAP@50 = **{metrics.get('mAP50', 0) * 100:.1f}%**, "
+        f"mAP@50:95 = **{metrics.get('mAP50_95', 0) * 100:.1f}%**, "
+        f"precision = **{metrics.get('precision', 0) * 100:.1f}%**, "
+        f"recall = **{metrics.get('recall', 0) * 100:.1f}%**, "
+        f"measured FPS = **{metrics.get('fps_measured_on_this_machine', 'N/A')}**. "
+        f"Model: **{metrics.get('model', 'YOLOv11')}**, trained for "
+        f"**{metrics.get('epochs_trained', 'N/A')} epochs**."
+    )
+
+
+def _call_groq_llm(query: str, hits):
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None, None
+
+    model = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+    context = "\n\n".join([f"[{p}] {text[:800]}" for _, p, text in hits])
+    metrics = _format_accuracy_answer(_load_metrics_summary())
+    payload = {
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": 600,
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are RoadGuardian AI's project assistant. Answer accurately based on verified project metrics and context."
+            },
+            {
+                "role": "user",
+                "content": f"Question: {query}\n\nMetrics:\n{metrics}\n\nDocs Context:\n{context or 'No docs found.'}"
+            }
+        ]
+    }
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"], None
+    except Exception as exc:
+        return None, str(exc)
+
+
 def render_assistant_page(voice_alert_on: bool = True):
     theme.render_header("AI Assistant", "💬", "Retrieval-augmented Q&A over this project's real docs")
     docs = _load_doc_corpus()
@@ -1083,39 +1153,41 @@ def render_assistant_page(voice_alert_on: bool = True):
     if "assistant_history" not in st.session_state:
         st.session_state.assistant_history = []
 
-    voice_on = st.toggle("🔊 Voice interface", value=voice_alert_on)
-    query = st.chat_input("Ask about hazard detection, severity, distance, or model accuracy...")
-    if clicked:
-        query = clicked
+    has_groq = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    mode_label = "Groq LLM + local RAG" if has_groq else "Local project RAG (no external key)"
+    st.caption(f"Active Assistant Mode: **{mode_label}**")
+
+    with st.form("assistant_form", clear_on_submit=True):
+        typed_query = st.text_area("Ask the assistant a question:", placeholder="Ask about model accuracy, hazard detection, severity, or deployment...", height=85)
+        send = st.form_submit_button("Send Question", type="primary", use_container_width=True)
+
+    query = typed_query.strip() if send and typed_query.strip() else clicked
 
     if query:
-        hits = _retrieve(QUICK_COMMANDS.get(query, query), docs)
-        if hits:
-            answer = "\n\n".join(f"**From `{path}`:** {para[:400]}{'…' if len(para) > 400 else ''}"
-                                  for _, path, para in hits)
-        elif not docs:
-            answer = ("I can't find any docs to search — this page reads `README.md` and `docs/*.md` "
-                      "directly from the repo, and none were found at runtime.")
-        else:
-            answer = ("I couldn't find a close match for that in the project docs. Try asking about "
-                      "hazard types, severity, distance estimation, or model accuracy.")
+        hits = _retrieve(query, docs, top_k=3)
+        answer = None
+        if has_groq:
+            llm_ans, err = _call_groq_llm(query, hits)
+            if llm_ans:
+                answer = llm_ans
+        
+        if not answer:
+            if "accuracy" in query.lower() or "map" in query.lower():
+                answer = _format_accuracy_answer(_load_metrics_summary())
+            elif hits:
+                answer = "\n\n".join([f"**From `{path}`:** {text[:450]}" for _, path, text in hits])
+            else:
+                answer = "I could not find a close match in `README.md` or `docs/*.md`."
+
         st.session_state.assistant_history.append(("user", query))
         st.session_state.assistant_history.append(("ai", answer))
-        if voice_on:
-            theme.play_voice_alert(answer.split(".")[0][:180], enabled=True)
 
-    tx.card_open("Conversation", "🗨️")
+    tx.card_open("Conversation History", "🗨️")
     if not st.session_state.assistant_history:
-        tx.render_empty_state("Ask a question or click a quick command above -- answers are retrieved "
-                               "live from this project's real README/docs, not scripted.")
+        tx.render_empty_state("Ask a question above or click a quick command button.")
     else:
-        for role, msg in st.session_state.assistant_history[-12:]:
+        for role, msg in st.session_state.assistant_history[-10:]:
             css = "rgx-chat-user" if role == "user" else "rgx-chat-ai"
-            _st_html(f'<div class="rgx-chatbubble {css}">{msg}</div>')
+            _st_html(f'<div class="rgx-chatbubble {css}">{html.escape(msg).replace("\n", "<br>")}</div>')
     tx.card_close()
-
-    if voice_on and query:
-        tx.card_open("Voice Output", "🎙️")
-        tx.render_voice_waveform()
-        tx.card_close()
     theme.render_footer()

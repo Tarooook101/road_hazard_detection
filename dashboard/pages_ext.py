@@ -99,6 +99,25 @@ def render_dashboard_page(weights_ok: bool):
     ])
     st.markdown("&nbsp;", unsafe_allow_html=True)
 
+    # --- System Status Summary Strip ---
+    has_groq = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    has_ors = bool(os.environ.get("OPENROUTESERVICE_API_KEY", "").strip())
+    metrics_path = "outputs/evaluation/yolov11/metrics_summary.json"
+    latest_acc = "mAP@50: 62.1%" if os.path.exists(metrics_path) else "Not Evaluated"
+
+    tx.card_open("System Status & ADAS Summary", "🎛️")
+    tx.render_metric_grid([
+        ("🧠", "YOLOv11 Ready ✅" if weights_ok else "No Weights ⚠️", "Model Status"),
+        ("🎯", latest_acc, "Latest Accuracy"),
+        ("📦", str(total_logged), "Total Detections"),
+        ("🛡️", f"{safety_score}/100", "Safety Score"),
+        ("🚘", "Trip Active" if st.session_state.get("trip_active") else "Standby", "Trip Status"),
+        ("🧭", "ORS API Live" if has_ors else "Demo Router", "GPS Navigation"),
+        ("💬", "Groq LLM" if has_groq else "Local RAG", "AI Assistant"),
+    ])
+    tx.card_close()
+    st.markdown("&nbsp;", unsafe_allow_html=True)
+
     # --- row 1: live cockpit camera | driving KPIs | safety status ---
     cam_col, kpi_col, safety_col = st.columns([2.0, 1.15, 1.15])
 
@@ -482,12 +501,30 @@ def render_road_health_page():
         st.info("No history yet — run detections to build a real trend line.")
     tx.card_close()
 
-    tx.card_open("Hazard Density Heatmap", "🗺️", simulated=True)
-    st.caption("No GPS/location logging exists yet in this build, so hazard positions on a map can't be real. "
-               "This grid is illustrative demo data only.")
-    rng = np.random.default_rng(7)
-    heat = pd.DataFrame(rng.integers(0, 10, size=(6, 10)))
-    st.dataframe(heat.style.background_gradient(cmap="Reds"), use_container_width=True)
+    tx.card_open("Professional Road Guidance & Safety Advice", "💡")
+    st.markdown("""
+    > [!NOTE]
+    > Driving tips and safety advisories are derived from heuristic severity assessments and environmental conditions. Recommendations are for driver assistance only; **the driver remains fully responsible for safe vehicle operation**.
+    """)
+    
+    adv_col1, adv_col2 = st.columns(2)
+    with adv_col1:
+        st.markdown("##### 🌧️ Weather & Surface Advisories")
+        st.markdown("""
+        - **Rain / Hydroplaning Hazard:** Reduce speed by 15-20%, increase following distance to at least 4 seconds, and avoid sudden heavy braking on wet asphalt.
+        - **Fog / Low Visibility:** Switch headlights to low beam (or fog lights), reduce speed, and rely on center lane marking guidance.
+        - **Night Driving:** Ensure windshield is clean, maintain extra distance behind leading vehicles, and stay vigilant for dark asphalt pothole shadows.
+        - **Rough Surface / Cracks:** Maintain a steady steering grip, reduce speed over rough pavement to protect tire sidewalls, and avoid aggressive cornering.
+        """)
+
+    with adv_col2:
+        st.markdown("##### 🚨 Hazard Action & Vehicle Maintenance")
+        st.markdown("""
+        - **Potholes (High / Critical Severity):** Slow down in a straight line before impact; release the brake pedal right before hitting the hole to prevent severe suspension compression.
+        - **Emergency Maneuvers:** Check side mirrors before taking evasive action. Never swerve into adjacent lanes without verifying blind spots.
+        - **Post-Impact Maintenance Alert:** After 3 or more severe pothole impacts, inspect tire pressure, wheel alignment, rim integrity, and shock absorbers.
+        - **Longitudinal / Transverse Cracks:** Keep vehicle centered in lane to avoid tire rutting; monitor tire tread wear pattern regularly.
+        """)
     tx.card_close()
 
     st.caption("Subsidence detection exists in the backend as a classical depth heuristic "

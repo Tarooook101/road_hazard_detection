@@ -7,11 +7,22 @@ for why). Run with:
 
     python -m pytest tests/test_prediction.py -v
 """
+import math
 import os
 import sys
-
 import numpy as np
-import pytest
+
+try:
+    import pytest
+except ImportError:
+    class _Approx:
+        def __init__(self, val, rel=1e-3, abs=1e-3):
+            self.val = val
+        def __eq__(self, other):
+            return math.isclose(self.val, other, rel_tol=1e-3, abs_tol=1e-3)
+    class _PytestMock:
+        approx = _Approx
+    pytest = _PytestMock()
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -179,3 +190,13 @@ def test_estimate_distance_meters_unchanged_for_regression_safety():
     # perception/prediction.py can't silently change this heuristic too.
     det = _make_detection()
     assert estimate_distance_meters(det) > 0
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
+    passed = 0
+    for t in tests:
+        t()
+        passed += 1
+    print(f"All {passed} unit tests passed successfully!")
+
